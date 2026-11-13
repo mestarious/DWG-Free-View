@@ -1,0 +1,85 @@
+name: Build APK + AAB
+
+on:
+  push:
+    branches: [main, 'claude/**', 'ccr-*']
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      # Unique, strictly-increasing versionCode per build for Play Console.
+      VERSION_CODE: ${{ github.run_number }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Run the headless web-app tests BEFORE building so a maths regression or a
+      # broken <script> in index.html fails the build instead of shipping.
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install test dependencies
+        working-directory: tests
+        run: npm install --no-audit --no-fund
+
+      - name: Install Chromium for Playwright
+        working-directory: tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Run app tests (calculators + diagrams)
+        run: node tests/app.test.cjs
+
+      - name: Run CAD viewer tests (DWG / DXF open, snap, distance, area)
+        run: node tests/cad.test.cjs
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          # Default is "tools platform-tools" but Google removed the obsolete
+          # standalone "tools" package from the SDK repository, which made
+          # setup-android fail with "Failed to find package 'tools'". Only
+          # request platform-tools; Gradle/AGP pull the rest as needed.
+          packages: platform-tools
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Build release APK
+        run: ./gradlew assembleRelease
+
+      - name: Build release AAB (Play Store)
+        run: ./gradlew bundleRelease
+
+      - name: Build debug APK
+        run: ./gradlew assembleDebug
+
+      # The repository's Actions artifact quota is exhausted. Release APK/AAB
+      # files are published as GitHub Release assets below instead of using
+      # upload-artifact, which otherwise reports errors on every successful build.
+      - name: Read app version
+        run: echo "APP_VERSION=$(grep -m1 'versionName "' app/build.gradle | cut -d '"' -f2)" >> "$GITHUB_ENV"
+
+      - name: Create GitHub Release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: DWG Free View v${{ env.APP_VERSION }} (Build ${{ github.run_number }})
+          files: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
+            app/build/outputs/apk/debug/*.apk
+          generate_release_notes: false
