@@ -14,7 +14,7 @@
     <!-- Splash screen theme shown before WebView loads (Android 12+) -->
     <style name="AppTheme.Splash" parent="AppTheme" tools:targetApi="s">
         <item name="android:windowSplashScreenBackground">@color/bg_dark</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_transparent</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
     </style>
 
 </resources>
