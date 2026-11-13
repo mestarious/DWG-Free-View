@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Outer ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#F59E0B"
+        android:strokeWidth="5"
+        android:pathData="M54,16 A38,38 0 0,1 92,54 A38,38 0 0,1 54,92 A38,38 0 0,1 16,54 A38,38 0 0,1 54,16 Z"/>
+
+    <!-- Compass left leg -->
+    <path
+        android:fillColor="#F59E0B"
+        android:pathData="M54,40 L40,40 L26,84 L34,86 L46,50 L54,50 Z"/>
+
+    <!-- Compass right leg -->
+    <path
+        android:fillColor="#FBB924"
+        android:pathData="M54,40 L68,40 L82,84 L74,86 L62,50 L54,50 Z"/>
+
+    <!-- Top pivot cap -->
+    <path
+        android:fillColor="#FDE68A"
+        android:pathData="M46,26 Q54,22 62,26 L62,40 L46,40 Z"/>
+
+    <!-- Center hinge circle -->
+    <path
+        android:fillColor="#FDE68A"
+        android:pathData="M54,44 A8,8 0 0,1 62,52 A8,8 0 0,1 54,60 A8,8 0 0,1 46,52 A8,8 0 0,1 54,44 Z"/>
+
+    <!-- Inner hinge dot -->
+    <path
+        android:fillColor="#D97706"
+        android:pathData="M54,48 A4,4 0 0,1 58,52 A4,4 0 0,1 54,56 A4,4 0 0,1 50,52 A4,4 0 0,1 54,48 Z"/>
+
+    <!-- Arc between legs -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FDE68A"
+        android:strokeWidth="3"
+        android:pathData="M33,74 Q54,66 75,74"/>
+
+</vector>

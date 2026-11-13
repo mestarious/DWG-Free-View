@@ -1,0 +1,68 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.dwgfreeview'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.dwgfreeview"
+        minSdk 21
+        targetSdk 36
+        versionCode (System.getenv("VERSION_CODE") ? System.getenv("VERSION_CODE").toInteger() : 1)
+        versionName "1.0"
+        resConfigs "en"
+    }
+
+    signingConfigs {
+        release {
+            storeFile     file('../keystore/dwg.keystore')
+            storePassword 'DWG2026'
+            keyAlias      'dwg'
+            keyPassword   'DWG2026'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled   true
+            shrinkResources true
+            signingConfig   signingConfigs.release
+            proguardFiles   getDefaultProguardFile('proguard-android-optimize.txt'),
+                            'proguard-rules.pro'
+        }
+        debug {
+            minifyEnabled   false
+            signingConfig   signingConfigs.release
+            debuggable      true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    lint {
+        abortOnError    false
+        checkReleaseBuilds false
+        disable 'MissingTranslation'
+    }
+
+    bundle {
+        language { enableSplit = false }
+        density  { enableSplit = true  }
+        abi      { enableSplit = true  }
+    }
+
+    packaging {
+        resources {
+            excludes += ['/META-INF/{AL2.0,LGPL2.1}']
+        }
+    }
+}
+
+dependencies {
+    // No third-party deps — fully self-contained WebView app
+}

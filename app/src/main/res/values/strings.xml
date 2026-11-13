@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">DWG Free View</string>
+    <string name="app_description">Free DWG viewer and civil engineering drawing tool for professionals.</string>
+    <string name="webview_unavailable">WebView is unavailable. Please update Android System WebView from the Play Store.</string>
+</resources>
