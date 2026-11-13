@@ -12,6 +12,7 @@ import java.util.Calendar;
 
 /**
  * Fires when a daily reminder alarm goes off and posts the notification.
+ * Shows a rotating "construction tip of the day". Tapping opens the app.
  */
 public class ReminderReceiver extends BroadcastReceiver {
 
@@ -39,6 +40,7 @@ public class ReminderReceiver extends BroadcastReceiver {
         int day = Calendar.getInstance().get(Calendar.DAY_OF_YEAR);
         String text = "Tip: " + TIPS[(day + notifId) % TIPS.length];
 
+        // Make sure the channel exists (e.g. first fire after a reboot).
         ReminderScheduler.createChannel(ctx);
 
         Intent open = new Intent(ctx, MainActivity.class);

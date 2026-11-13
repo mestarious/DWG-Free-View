@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- Base app theme -->
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg_dark</item>
         <item name="android:statusBarColor">@color/bg_dark</item>
@@ -10,9 +11,10 @@
         <item name="android:windowNoTitle">true</item>
     </style>
 
+    <!-- Splash screen theme shown before WebView loads (Android 12+) -->
     <style name="AppTheme.Splash" parent="AppTheme" tools:targetApi="s">
         <item name="android:windowSplashScreenBackground">@color/bg_dark</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_launcher_transparent</item>
     </style>
 
 </resources>

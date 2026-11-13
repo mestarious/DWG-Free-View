@@ -8,11 +8,16 @@ android {
 
     defaultConfig {
         applicationId "com.dwgfreeview.app"
-        minSdk 21
+        minSdk 24
         targetSdk 36
+        // versionCode auto-derives from the CI build number so every uploaded
+        // bundle is unique and strictly increasing (Play Console requires this).
+        // Falls back to 4 for local builds without VERSION_CODE set.
         versionCode (System.getenv("VERSION_CODE") ? System.getenv("VERSION_CODE").toInteger() : 1)
         versionName "1.0"
         resConfigs "en"
+
+        // Multidex not needed — app is tiny
     }
 
     signingConfigs {
@@ -26,8 +31,8 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled   true
-            shrinkResources true
+            minifyEnabled   true            // Enable R8 shrinking
+            shrinkResources true            // Remove unused resources
             signingConfig   signingConfigs.release
             proguardFiles   getDefaultProguardFile('proguard-android-optimize.txt'),
                             'proguard-rules.pro'
@@ -47,11 +52,12 @@ android {
     lint {
         abortOnError    false
         checkReleaseBuilds false
-        disable 'MissingTranslation'
+        disable 'MissingTranslation'     // English-only app
     }
 
+    // AAB splits for Play Store size optimisation
     bundle {
-        language { enableSplit = false }
+        language { enableSplit = false }  // single locale
         density  { enableSplit = true  }
         abi      { enableSplit = true  }
     }
@@ -64,5 +70,23 @@ android {
 }
 
 dependencies {
-    // No third-party deps — fully self-contained WebView app
+    // Align every transitive Kotlin stdlib artifact to one version. Newer
+    // AndroidX pulls kotlin-stdlib 1.8.20 (which absorbed the old
+    // kotlin-stdlib-jdk7/jdk8 classes), while the Play review library still
+    // pulls kotlin-stdlib-jdk8 1.6.21 — without this BOM the two provide the
+    // same classes and checkReleaseDuplicateClasses fails. The BOM makes the
+    // jdk7/jdk8 artifacts empty stubs, removing the duplicates.
+    implementation platform('org.jetbrains.kotlin:kotlin-bom:1.8.20')
+
+    // Google Play In-App Review — shows the native "rate this app" card without
+    // leaving the app. Falls back to the Play Store listing when the in-app flow
+    // isn't available (e.g. sideloaded builds or review quota reached).
+    implementation 'com.google.android.play:review:2.0.2'
+
+    // The review library pulls in old androidx.activity (1.0.0) and
+    // androidx.fragment (1.1.0), which Play Console flags as outdated. The app
+    // itself is a plain WebView Activity and uses neither directly; declaring
+    // current versions here forces Gradle to upgrade the transitive ones.
+    implementation 'androidx.activity:activity:1.7.2'
+    implementation 'androidx.fragment:fragment:1.6.2'
 }

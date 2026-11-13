@@ -12,6 +12,9 @@ import java.util.Calendar;
 
 /**
  * Schedules the two daily reminder notifications (11:00 AM and 3:00 PM).
+ *
+ * Uses inexact repeating alarms (no SCHEDULE_EXACT_ALARM permission needed) — perfectly
+ * adequate for daily reminders. Alarms are cleared on reboot, so BootReceiver re-arms them.
  */
 public final class ReminderScheduler {
 
@@ -20,11 +23,13 @@ public final class ReminderScheduler {
     public static final String EXTRA_TEXT  = "text";
     public static final String EXTRA_NOTIF_ID = "notif_id";
 
+    // requestCode / notification id pairs
     private static final int REQ_MORNING   = 1101;
     private static final int REQ_AFTERNOON = 1501;
 
     private ReminderScheduler() {}
 
+    /** Cancel both daily reminder alarms (called when the user opts out). */
     public static void cancelAll(Context ctx) {
         cancelOne(ctx, REQ_MORNING);
         cancelOne(ctx, REQ_AFTERNOON);
@@ -40,6 +45,7 @@ public final class ReminderScheduler {
         if (pi != null) { am.cancel(pi); pi.cancel(); }
     }
 
+    /** Create the notification channel (Android 8+). Safe to call repeatedly. */
     public static void createChannel(Context ctx) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel ch = new NotificationChannel(
@@ -50,13 +56,14 @@ public final class ReminderScheduler {
         }
     }
 
+    /** (Re)schedule both daily reminders. */
     public static void scheduleAll(Context ctx) {
         schedule(ctx, REQ_MORNING, 11, 0, 1,
                 "DWG Free View",
-                "Time to view your drawings — open the app.");
+                "Time to estimate — open the app to run your calculations.");
         schedule(ctx, REQ_AFTERNOON, 15, 0, 2,
                 "DWG Free View",
-                "Afternoon check-in — got drawings to review? Tap to open.");
+                "Afternoon check-in — got quantities to work out? Tap to open.");
     }
 
     private static void schedule(Context ctx, int requestCode, int hour, int minute,
@@ -78,6 +85,7 @@ public final class ReminderScheduler {
         next.set(Calendar.MINUTE, minute);
         next.set(Calendar.SECOND, 0);
         next.set(Calendar.MILLISECOND, 0);
+        // If today's time already passed, start tomorrow.
         if (next.getTimeInMillis() <= System.currentTimeMillis()) {
             next.add(Calendar.DAY_OF_YEAR, 1);
         }

@@ -1,4 +1,4 @@
-# DWG Free View — ProGuard / R8 rules
+# Civil Construction Estimator — ProGuard / R8 rules
 
 # Keep the JS bridge class and annotated methods intact
 -keepclassmembers class com.dwgfreeview.app.MainActivity$AndroidBridge {

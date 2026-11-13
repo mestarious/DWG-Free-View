@@ -1,14 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 12+ (API 31+) backup & device-transfer rules.
+  All user data lives in the WebView localStorage ("app_webview" profile dir),
+  so include it (minus the disposable caches) for both Google Drive cloud
+  backup and phone-to-phone transfer. This is what restores the user's
+  projects, diary, estimates and rate book on a new device.
+-->
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="root" path="."/>
-        <exclude domain="file" path="."/>
-        <exclude domain="database" path="."/>
-        <exclude domain="sharedpref" path="."/>
-        <exclude domain="external" path="."/>
+        <include domain="root" path="app_webview"/>
+        <include domain="sharedpref" path="."/>
+        <exclude domain="root" path="app_webview/Default/Cache"/>
+        <exclude domain="root" path="app_webview/Default/GPUCache"/>
+        <exclude domain="root" path="app_webview/GPUCache"/>
+        <exclude domain="root" path="app_webview/Default/Service Worker"/>
     </cloud-backup>
     <device-transfer>
-        <exclude domain="root" path="."/>
-        <exclude domain="file" path="."/>
+        <include domain="root" path="app_webview"/>
+        <include domain="sharedpref" path="."/>
+        <exclude domain="root" path="app_webview/Default/Cache"/>
+        <exclude domain="root" path="app_webview/Default/GPUCache"/>
+        <exclude domain="root" path="app_webview/GPUCache"/>
+        <exclude domain="root" path="app_webview/Default/Service Worker"/>
     </device-transfer>
 </data-extraction-rules>
