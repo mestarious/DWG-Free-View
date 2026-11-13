@@ -1,7 +1,7 @@
 # DWG Free View — ProGuard / R8 rules
 
 # Keep the JS bridge class and annotated methods intact
--keepclassmembers class com.dwgfreeview.MainActivity$AndroidBridge {
+-keepclassmembers class com.dwgfreeview.app.MainActivity$AndroidBridge {
     @android.webkit.JavascriptInterface <methods>;
 }
 
@@ -10,7 +10,7 @@
 -keepattributes *Annotation*
 
 # Keep activity lifecycle methods
--keep class com.dwgfreeview.** { *; }
+-keep class com.dwgfreeview.app.** { *; }
 
 # Prevent stripping Android classes
 -dontwarn android.**

@@ -1,4 +1,4 @@
-package com.dwgfreeview;
+package com.dwgfreeview.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;

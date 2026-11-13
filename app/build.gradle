@@ -3,11 +3,11 @@ plugins {
 }
 
 android {
-    namespace 'com.dwgfreeview'
+    namespace 'com.dwgfreeview.app'
     compileSdk 36
 
     defaultConfig {
-        applicationId "com.dwgfreeview"
+        applicationId "com.dwgfreeview.app"
         minSdk 21
         targetSdk 36
         versionCode (System.getenv("VERSION_CODE") ? System.getenv("VERSION_CODE").toInteger() : 1)

@@ -1,4 +1,4 @@
-package com.dwgfreeview;
+package com.dwgfreeview.app;
 
 import android.app.Notification;
 import android.app.NotificationManager;

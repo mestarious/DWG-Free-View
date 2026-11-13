@@ -1,4 +1,4 @@
-package com.dwgfreeview;
+package com.dwgfreeview.app;
 
 import android.content.BroadcastReceiver;
 import android.content.Context;
