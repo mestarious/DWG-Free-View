@@ -1,37 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- INTERNET: Used only for the feedback form (FormSubmit). All calculators work offline. -->
+    <!-- INTERNET: required for the WebView to serve the bundled CAD engine through its
+         virtual https://appassets.cce/ origin. Drawings are opened and viewed offline. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
-    <!-- POST_NOTIFICATIONS: required on Android 13+ to show the daily reminders. -->
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- RECEIVE_BOOT_COMPLETED: re-arm the daily reminder alarms after a reboot. -->
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-
-    <!-- RECORD_AUDIO: Sound Level Meter instrument (microphone). -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <!-- CAMERA: Height Estimator instrument (camera clinometer sighting). -->
-    <uses-permission android:name="android.permission.CAMERA" />
-    <!-- Location: GPS Distance instrument. -->
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-
-    <!--
-        Declare that we do NOT require any hardware features beyond a basic screen.
-        This maximises device compatibility on the Play Store — the microphone and
-        GPS instruments are optional extras, so mark those features not-required.
-    -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
-    <uses-feature android:name="android.hardware.microphone" android:required="false"/>
-    <!-- CAMERA permission implicitly makes Play require a rear autofocus camera; declare
-         all three camera features optional so camera-less devices (many tablets, TVs,
-         emulators) keep every other tool. -->
-    <uses-feature android:name="android.hardware.camera" android:required="false"/>
-    <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
-    <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
-    <uses-feature android:name="android.hardware.location" android:required="false"/>
-    <uses-feature android:name="android.hardware.location.gps" android:required="false"/>
 
     <application
         android:allowBackup="true"
@@ -130,21 +104,6 @@
             </intent-filter>
 
         </activity>
-
-        <!-- Posts the daily reminder notifications when an alarm fires -->
-        <receiver
-            android:name=".ReminderReceiver"
-            android:exported="false" />
-
-        <!-- Re-arms the daily reminders after a device reboot -->
-        <receiver
-            android:name=".BootReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-            </intent-filter>
-        </receiver>
 
     </application>
 

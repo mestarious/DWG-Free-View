@@ -5,7 +5,7 @@
  * Serves the web assets over a local HTTP server (the Android shell serves the same
  * files from https://appassets.cce/www/), opens real drawings through the same entry
  * point the native hand-off uses (cadOpenArrayBuffer), then checks rendering, snapped
- * distance, picked / traced area, units and the "Use as L" hand-off to the form.
+ * distance, picked / traced area, units, markups and the back button.
  *
  *   fixtures/sample.dxf        — hand-written DXF with known geometry (mm)
  *   fixtures/example_2018.dwg  — LibreDWG test-suite drawing (exercises the wasm engine)
@@ -59,7 +59,7 @@ function serve() {
   await page.goto(origin + '/index.html');
   await page.evaluate(() => ensureCadViewer());
   await page.waitForFunction(() => !!window.CAD, null, { timeout: 15000 });
-  await page.evaluate(() => { try { dismissSplash(); } catch (e) {} try { obFinish(); } catch (e) {} openDrawTakeoff(); });
+  await page.evaluate(() => { dismissSplash(); openCadViewer(); });
 
   const fails = [];
   const check = (name, ok, info) => { console.log((ok ? '  ✓ ' : '  ✗ ') + name + (info !== undefined ? '  → ' + info : '')); if (!ok) fails.push(name); };
@@ -100,8 +100,6 @@ function serve() {
   let m = await tapWorld(13000, 4000, -5);
   check('snapped distance = 5000 mm', m && near(m.value, 5000, 1e-6), m && m.value);
   check('result panel shows metres', /5 m\)/.test(await page.textContent('#cadResMain')), await page.textContent('#cadResMain'));
-  await page.click('#cadUseL');
-  check('Use as L fills form (5 m)', (await page.inputValue('#dwL')) === '5');
   m = await tapWorld(16000, 0, 4);                     // chain to the circle's quadrant
   check('chained total', m && m.segs === 2 && near(m.value, 5000 + Math.hypot(3000, 4000), 1e-6), m && m.value);
   await page.click('#cadUndo');
@@ -186,17 +184,17 @@ function serve() {
   /* ---------------- dedicated viewer + "Open with" hand-off ---------------- */
   console.log('Dedicated viewer / Open with');
   await page.evaluate(() => openCadViewer());
-  check('DWG card opens the viewer page (not Take-off)', await page.evaluate(() =>
-    document.getElementById('v-cadviewer').classList.contains('active') && !document.getElementById('v-drawtakeoff').classList.contains('active') &&
-    document.getElementById('cadSoloHost').contains(document.getElementById('dwCadWrap'))));
+  check('viewer opens full screen', await page.evaluate(() => viewerOpen() && document.getElementById('dwCadWrap').classList.contains('cad-solo')));
   await page.waitForTimeout(200);
   check('viewer page draws the open drawing', (await canvasInk()) > 50);
   await page.evaluate(() => { goBack(); });
+  check('closing returns home with "Continue viewing"', await page.evaluate(() => !viewerOpen() &&
+    document.getElementById('homeResume').classList.contains('show') && document.getElementById('homeResumeName').textContent === 'sample.dxf'));
   await page.route('https://appassets.cce/picked/*', route => route.fulfill({ status: 200, contentType: 'application/octet-stream', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(path.join(FIX, 'example_2018.dwg')) }));
   await page.evaluate(() => onCadFileReady('tok', 'from-whatsapp.dwg', 'dwg', 1, true));
   await page.waitForFunction(() => CAD.state.fileName === 'from-whatsapp.dwg', null, { timeout: 20000 });
   await page.waitForTimeout(250);
-  check('file opened from another app lands in the viewer', await page.evaluate(() => document.getElementById('v-cadviewer').classList.contains('active') && document.getElementById('cadEmpty').style.display === 'none'));
+  check('file opened from another app lands in the viewer', await page.evaluate(() => viewerOpen() && CAD.state.fileName === 'from-whatsapp.dwg'));
   { const ink = await canvasInk(); if (shots) await page.screenshot({ path: path.join(__dirname, 'cad-ext.png') }); check('externally opened drawing is drawn', ink > 200, ink + ' ' + JSON.stringify(await page.evaluate(() => ({ W: CAD.state.W, H: CAD.state.H, s: CAD.state.s, fitted: CAD.state.fitted })))); }
   /* markups, dimensions, undo/redo, styles — in the immersive viewer */
   console.log('Draw / annotate / dimension');
@@ -278,8 +276,10 @@ function serve() {
   await page.waitForTimeout(1500);
   check('markups are remembered for the file', await page.evaluate(() => CAD.state.marks.length === 3));
   await page.evaluate(() => { CAD.clearMarks(); });
-  await page.evaluate(() => openDrawTakeoff());
-  check('drawing carries over to Take-off', await page.evaluate(() => document.getElementById('v-drawtakeoff').contains(document.getElementById('dwCadWrap')) && dwState.mode === 'cad'));
+  await page.evaluate(() => { CAD.setTool('m_line'); handleNativeBack(); });
+  check('back leaves the active tool first', await page.evaluate(() => viewerOpen() && CAD.state.tool === 'pan'));
+  await page.evaluate(() => { if (CAD.state.cat) handleNativeBack(); handleNativeBack(); });
+  check('back then closes the viewer to the home screen', await page.evaluate(() => !viewerOpen() && dwState.mode === 'cad'));
 
   console.log('Sheet layouts / magnifier');
   {

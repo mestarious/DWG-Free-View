@@ -1,5 +1,5 @@
 /*
- * CAD viewer for the Volume Take-off screen — opens AutoCAD DWG (via LibreDWG,
+ * CAD viewer for DWG Free View — opens AutoCAD DWG (via LibreDWG,
  * compiled to WebAssembly, GPL-3.0) and DXF (via dxf-parser, MIT) fully offline,
  * draws model space on a <canvas>, and measures distance / area / perimeter with
  * object snapping. Results flow into the take-off form (L / W) or the Estimate.
@@ -1369,7 +1369,7 @@
     { id: 'layer', label: 'Layer', ic: 'fa-layer-group', tools: [['!toggleLayers', 'Layer List', 'fa-list'], ['layoff', 'Layer Off', 'fa-eye-slash'], ['layiso', 'Off Other layers', 'fa-filter'], ['!layPrev', 'Layer Previous', 'fa-undo'], ['!layAllOn', 'Turn All Layers On', 'fa-lightbulb']] },
     { id: 'dim', label: 'Dimension', ic: 'fa-ruler-horizontal', tools: [['dim', 'Aligned', 'fa-ruler'], ['diml', 'Linear', 'fa-arrows-alt-h'], ['dima', 'Angular', 'fa-drafting-compass'], ['dimr', 'Radius', 'fa-circle'], ['dimd', 'Diameter', 'fa-adjust'], ['dimarc', 'Arc Length', 'fa-bezier-curve']] },
     { id: 'color', label: 'Color', ic: 'fa-palette' },
-    { id: 'tool', label: 'Tool', ic: 'fa-toolbox', tools: [['!toggleFind', 'Find', 'fa-search'], ['zoomwin', 'Zoom window', 'fa-search-plus'], ['pan', 'Pan', 'fa-arrows-alt'], ['!save', 'Save image', 'fa-save'], ['!pickFile', 'Open file', 'fa-folder-open'], ['!toTakeoff', 'Take-off', 'fa-drafting-compass']] },
+    { id: 'tool', label: 'Tool', ic: 'fa-toolbox', tools: [['!toggleFind', 'Find', 'fa-search'], ['zoomwin', 'Zoom window', 'fa-search-plus'], ['pan', 'Pan', 'fa-arrows-alt'], ['!save', 'Save image', 'fa-save'], ['!pickFile', 'Open file', 'fa-folder-open']] },
     { id: 'layout', label: 'Layout', ic: 'fa-th-large' },
     { id: 'style', label: 'Visual style', ic: 'fa-eye', tools: [['!styleColor', '2D Colour', 'fa-palette'], ['!styleMono', 'Monochrome', 'fa-adjust'], ['!toggleBg', 'Background', 'fa-moon']] }
   ];
@@ -1395,7 +1395,7 @@
     const mk = (id, html) => { const d = document.createElement('div'); d.id = id; d.innerHTML = html; wrap.appendChild(d); return d; };
     mk('cadText', '<input type="text" id="cadTextInput" placeholder="Type the note…" aria-label="Note text" maxlength="200"><button type="button" class="ra-btn" data-act="textOk">Add</button><button type="button" class="ra-btn" data-act="textCancel" aria-label="Cancel">' + ico('fa-times') + '</button>').style.display = 'none';
     mk('cadMore', '<label>Drawing units <select id="cadUnits2" aria-label="Drawing units">' + UNIT_CHOICES.map(u => '<option value="' + u[0] + '">' + u[0] + '</option>').join('') + '</select></label>' +
-      '<button type="button" class="ra-btn" data-act="pickFile">' + ico('fa-folder-open') + ' Open another file</button><button type="button" class="ra-btn" data-act="toTakeoff">' + ico('fa-drafting-compass') + ' Use in Volume Take-off</button>').style.display = 'none';
+      '<button type="button" class="ra-btn" data-act="pickFile">' + ico('fa-folder-open') + ' Open another file</button>').style.display = 'none';
     mk('cadSub', '').style.display = 'none';
     mk('cadBar', MENU.map(m => '<button type="button" data-cat="' + m.id + '">' + ico(m.ic) + '<span>' + m.label + '</span></button>').join(''));
     ACTIONS.textOk = () => addText(false); ACTIONS.textCancel = () => addText(true);
