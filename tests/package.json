@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "description": "Headless smoke + correctness tests for the DWG Free View web app",
   "scripts": {
-    "test": "node app.test.cjs && node cad.test.cjs"
+    "test": "node app.test.cjs && node cad.test.cjs && node pdf-state.test.cjs && node pdf.test.cjs"
   },
   "devDependencies": {
     "playwright": "1.48.2"

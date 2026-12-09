@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">DWG Free View</string>
-    <string name="app_description">Free offline DWG &amp; DXF viewer — open, pan, zoom, measure and mark up AutoCAD drawings on your phone.</string>
+    <string name="app_description">Open and measure DWG and DXF drawings, and read, edit, sign, and convert PDF documents offline.</string>
     <string name="webview_unavailable">WebView is unavailable. Please update Android System WebView from the Play Store.</string>
 </resources>

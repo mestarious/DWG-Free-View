@@ -17,6 +17,8 @@ import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.JsPromptResult;
 import android.webkit.JsResult;
+import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -35,12 +37,20 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 public class MainActivity extends Activity {
 
     private static final int REQ_PICK_DRAWING = 7001;
+    private static final int REQ_PICK_FILE = 7002;
+    private static final String HOME_URL = "file:///android_asset/www/index.html";
+    private static final String ASSET_HOST = "appassets.cce";
+    private static final long MAX_FILE_BYTES = 40L * 1024 * 1024;
 
+    private final AtomicInteger openRequest = new AtomicInteger();
+    private volatile PickedFile pickedFile;
     private WebView webView;
+    private PdfDocuments documents;
 
     /* ── JavaScript ↔ Android bridge ── */
     public class AndroidBridge {
@@ -86,48 +96,60 @@ public class MainActivity extends Activity {
             }).start();
         }
 
-        /** Let the user pick a DWG / DXF drawing. */
         @JavascriptInterface
-        public void pickDrawing() {
-            runOnUiThread(() -> {
-                try {
-                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    i.addCategory(Intent.CATEGORY_OPENABLE);
-                    // No EXTRA_MIME_TYPES filter — many providers report DWG/DXF as
-                    // application/octet-stream or omit a type entirely, which would hide
-                    // them from a filtered picker. We sniff the real type by extension
-                    // ourselves in processDrawing().
-                    i.setType("*/*");
-                    startActivityForResult(i, REQ_PICK_DRAWING);
-                } catch (Exception e) {
-                    webView.evaluateJavascript(
-                        "onDrawingError('No file picker app is available on this device.');", null);
-                }
-            });
-        }
+        public void pickDrawing() { showWorkspacePicker(REQ_PICK_DRAWING); }
+
+        @JavascriptInterface
+        public void pickFile() { showWorkspacePicker(REQ_PICK_FILE); }
+    }
+
+    private void showWorkspacePicker(int requestCode) {
+        runOnUiThread(() -> {
+            try {
+                Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                // CAD files may be labelled application/octet-stream or have no MIME type.
+                intent.setType("*/*");
+                startActivityForResult(intent, requestCode);
+            } catch (Exception e) {
+                evaluatePage("onDrawingError('No file picker app is available on this device.');");
+            }
+        });
     }
 
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQ_PICK_DRAWING) return;
-        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null) return;
-        final Uri uri = data.getData();
-        new Thread(() -> processDrawing(uri, false)).start();
+        if (requestCode == PdfDocuments.REQ_FILE_CHOOSER) {
+            documents.finishFileChooser(resultCode, data);
+        } else if (requestCode == PdfDocuments.REQ_ALL_FILES) {
+            documents.finishDocPerm();
+        } else if ((requestCode == REQ_PICK_DRAWING || requestCode == REQ_PICK_FILE)
+                && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            openFile(data.getData(), requestCode == REQ_PICK_DRAWING);
+        }
     }
 
-    /* ── "Open with" hand-off: a DWG/DXF opened from a file manager, WhatsApp, e-mail… ── */
-    private volatile boolean pageReady = false;
-    private Uri pendingViewUri = null;
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == PdfDocuments.REQ_PERM_CAMERA) documents.finishCameraPermission();
+        else if (requestCode == PdfDocuments.REQ_PERM_STORAGE) documents.finishDocPerm();
+    }
 
-    private static Uri viewUri(Intent i) {
-        return (i != null && Intent.ACTION_VIEW.equals(i.getAction())) ? i.getData() : null;
+    /* Open-with intents can arrive before the WebView has finished loading. */
+    private boolean pageReady;
+    private Uri pendingViewUri;
+
+    private static Uri viewUri(Intent intent) {
+        Uri uri = intent != null && Intent.ACTION_VIEW.equals(intent.getAction()) ? intent.getData() : null;
+        return uri != null && ("content".equals(uri.getScheme()) || "file".equals(uri.getScheme())) ? uri : null;
     }
 
     private void openViewUri(Uri uri) {
         if (uri == null) return;
         if (!pageReady) { pendingViewUri = uri; return; }
-        new Thread(() -> processDrawing(uri, true)).start();
+        openFile(uri, false);
     }
 
     @Override
@@ -137,107 +159,114 @@ public class MainActivity extends Activity {
         openViewUri(viewUri(intent));
     }
 
-    /** Identify a drawing with no usable file name by its first bytes. */
-    private String sniffCadExt(Uri uri) {
-        try (InputStream is = getContentResolver().openInputStream(uri)) {
-            if (is == null) return "";
-            byte[] b = new byte[64];
-            int n = is.read(b);
-            if (n < 4) return "";
-            String head = new String(b, 0, n, java.nio.charset.StandardCharsets.ISO_8859_1);
+    private void openFile(Uri uri, boolean drawingsOnly) {
+        int request = openRequest.incrementAndGet();
+        new Thread(() -> processFile(uri, drawingsOnly, request)).start();
+    }
+
+    private String sniffFileExt(Uri uri) {
+        try (InputStream stream = getContentResolver().openInputStream(uri)) {
+            if (stream == null) return "";
+            byte[] buf = new byte[1024];
+            int count = 0;
+            while (count < buf.length) {
+                int n = stream.read(buf, count, buf.length - count);
+                if (n <= 0) break;
+                count += n;
+            }
+            String head = new String(buf, 0, count, java.nio.charset.StandardCharsets.ISO_8859_1);
             if (head.startsWith("AC1")) return "dwg";
             if (head.startsWith("AutoCAD Binary DXF")) return "dxf";
-            String t = head.trim();
-            if (t.startsWith("0") && t.contains("SECTION")) return "dxf";
-            if (t.startsWith("999")) return "dxf";
+            String text = head.trim();
+            if ((text.startsWith("0") && text.contains("SECTION")) || text.startsWith("999")) return "dxf";
+            if (head.contains("%PDF-")) return "pdf";
         } catch (Exception ignored) {}
         return "";
     }
 
-    private void processDrawing(Uri uri, boolean external) {
-        String fileName = queryFileName(uri);
-        if (fileName == null) fileName = uri.getLastPathSegment();
-        String ext = "";
-        if (fileName != null) {
-            int dot = fileName.lastIndexOf('.');
-            if (dot >= 0) ext = fileName.substring(dot + 1).toLowerCase(java.util.Locale.US);
+    private void processFile(Uri uri, boolean drawingsOnly, int request) {
+        String name = queryFileName(uri);
+        if (name == null) name = uri.getLastPathSegment();
+        String ext = PdfDocuments.extOf(name);
+        if (!"dwg".equals(ext) && !"dxf".equals(ext) && !"pdf".equals(ext)) {
+            ext = sniffFileExt(uri);
+            if (ext.isEmpty()) {
+                try {
+                    if ("application/pdf".equals(getContentResolver().getType(uri))) ext = "pdf";
+                } catch (Exception ignored) {}
+            }
         }
-        if (!"dwg".equals(ext) && !"dxf".equals(ext)) {
-            String sniffed = sniffCadExt(uri);
-            if (!sniffed.isEmpty()) ext = sniffed;
+        if ("dwg".equals(ext) || "dxf".equals(ext) || (!drawingsOnly && "pdf".equals(ext))) {
+            if (name == null || name.trim().isEmpty()) name = "file." + ext;
+            else if ("pdf".equals(ext) && !"pdf".equals(PdfDocuments.extOf(name))) name += ".pdf";
+            cacheFile(uri, name, ext, request);
+        } else {
+            showFileError(request, drawingsOnly ? "Choose a DWG or DXF drawing." : "Choose a DWG, DXF, or PDF file.");
         }
-
-        // DWG / DXF are parsed and drawn offline inside the WebView (LibreDWG wasm /
-        // dxf-parser). Hand the bytes over by caching the file and letting the page
-        // fetch it from the virtual https://appassets.cce/picked/<token> origin —
-        // far cheaper than pushing megabytes of base64 through evaluateJavascript.
-        if ("dwg".equals(ext) || "dxf".equals(ext)) {
-            cacheCadFile(uri, fileName == null ? "" : fileName, ext, external);
-            return;
-        }
-
-        final String msg = "Unsupported file type" +
-            (ext.isEmpty() ? "" : " (." + ext + ")") +
-            ". DWG Free View opens AutoCAD DWG and DXF drawings.";
-        runOnUiThread(() -> webView.evaluateJavascript(
-            "onDrawingError(" + JSONObject.quote(msg) + ");", null));
     }
 
-    private static final String CAD_HOST = "appassets.cce";
-    private static final long CAD_MAX_BYTES = 40L * 1024 * 1024;
-    private volatile String cadToken = null;
-    private volatile File cadFile = null;
+    private void showFileError(int request, String message) {
+        runOnUiThread(() -> {
+            if (request == openRequest.get()) evaluatePage("onDrawingError(" + JSONObject.quote(message) + ");");
+        });
+    }
 
-    /** Copy a picked DWG/DXF into the app cache and tell the page it can fetch it. */
-    private void cacheCadFile(Uri uri, String fileName, String ext, boolean external) {
-        File dir = getCacheDir();
-        File[] old = dir.listFiles((d, n) -> n.startsWith("cad_"));
-        if (old != null) for (File f : old) f.delete();
-        String token = Long.toHexString(System.nanoTime()) +
-            Integer.toHexString(new java.security.SecureRandom().nextInt());
-        File out = new File(dir, "cad_" + token + "." + ext);
-        long size = 0;
-        try (InputStream is = getContentResolver().openInputStream(uri);
-             FileOutputStream os = new FileOutputStream(out)) {
-            if (is == null) throw new java.io.IOException("no stream");
-            byte[] buf = new byte[64 * 1024];
-            int n;
-            while ((n = is.read(buf)) > 0) {
-                size += n;
-                if (size > CAD_MAX_BYTES) break;
-                os.write(buf, 0, n);
+    private static final class PickedFile {
+        final File file;
+        final String token;
+
+        PickedFile(File file) {
+            this.file = file;
+            this.token = file.getName();
+        }
+    }
+
+    /** Pass bounded file contents through the virtual origin instead of through the JS bridge. */
+    private void cacheFile(Uri uri, String name, String ext, int request) {
+        File out = null;
+        try (InputStream stream = getContentResolver().openInputStream(uri)) {
+            if (stream == null) throw new java.io.IOException("No input stream");
+            out = File.createTempFile("picked_", "." + ext, getCacheDir());
+            try (FileOutputStream output = new FileOutputStream(out)) {
+                byte[] buffer = new byte[64 * 1024];
+                long size = 0;
+                int n;
+                while (request == openRequest.get() && (n = stream.read(buffer)) > 0) {
+                    size += n;
+                    if (size > MAX_FILE_BYTES) {
+                        showFileError(request, "This file is larger than 40 MB.");
+                        break;
+                    }
+                    output.write(buffer, 0, n);
+                }
+                if (size > MAX_FILE_BYTES) return;
+            }
+            if (request == openRequest.get()) {
+                PickedFile result = new PickedFile(out);
+                String callback = "pdf".equals(ext) ? "onPdfFileReady" : "onCadFileReady";
+                String js = callback + "(" + JSONObject.quote(result.token) + "," +
+                    JSONObject.quote(name) + "," + JSONObject.quote(ext) + ");";
+                runOnUiThread(() -> {
+                    if (request != openRequest.get() || webView == null) { result.file.delete(); return; }
+                    PickedFile previous = pickedFile;
+                    pickedFile = result;
+                    if (previous != null) previous.file.delete();
+                    evaluatePage(js);
+                });
+                out = null;
             }
         } catch (Exception e) {
-            out.delete();
-            runOnUiThread(() -> webView.evaluateJavascript(
-                "onDrawingError('Could not read that CAD file.');", null));
-            return;
+            showFileError(request, "Could not read that file.");
+        } finally {
+            if (out != null) out.delete();
         }
-        if (size > CAD_MAX_BYTES) {
-            out.delete();
-            runOnUiThread(() -> webView.evaluateJavascript(
-                "onDrawingError('That drawing is larger than 40 MB. Purge unused blocks/xrefs " +
-                "in your CAD software or export just the sheet you need, then try again.');", null));
-            return;
-        }
-        cadFile = out;
-        cadToken = token;
-        final String js = "onCadFileReady(" + JSONObject.quote(token) + "," +
-            JSONObject.quote(fileName) + "," + JSONObject.quote(ext) + "," + size + "," + external + ");";
-        runOnUiThread(() -> webView.evaluateJavascript(js, null));
     }
 
-    /**
-     * Virtual origin https://appassets.cce/ for the CAD viewer:
-     *   /www/<path>      → bundled asset (wasm, scripts) with a proper MIME type + CORS,
-     *   /picked/<token>  → the DWG/DXF the user just picked.
-     * The page itself stays on file:// with file-URL access locked down.
-     */
-    private WebResourceResponse interceptCad(Uri u) {
-        if (u == null || !"https".equals(u.getScheme()) || !CAD_HOST.equals(u.getHost())) return null;
-        String path = u.getPath() == null ? "" : u.getPath();
+    private WebResourceResponse interceptAsset(Uri uri) {
+        if (uri == null || !"https".equals(uri.getScheme()) || !ASSET_HOST.equals(uri.getHost())) return null;
+        String path = uri.getPath() == null ? "" : uri.getPath();
         Map<String, String> headers = new HashMap<>();
-        headers.put("Access-Control-Allow-Origin", "*");
+        headers.put("Access-Control-Allow-Origin", "null"); // the bundled file:// page
         headers.put("Cache-Control", "no-store");
         try {
             if (path.startsWith("/www/") && !path.contains("..")) {
@@ -245,20 +274,26 @@ public class MainActivity extends Activity {
                 String mime = asset.endsWith(".wasm") ? "application/wasm"
                     : asset.endsWith(".js") ? "text/javascript"
                     : asset.endsWith(".css") ? "text/css" : "application/octet-stream";
-                return new WebResourceResponse(mime, null, 200, "OK", headers,
-                    getAssets().open(asset));
+                return new WebResourceResponse(mime, null, 200, "OK", headers, getAssets().open(asset));
+            }
+            if ("/doc".equals(path)) {
+                WebResourceResponse response = documents.readDocument(uri, headers);
+                if (response != null) return response;
             }
             if (path.startsWith("/picked/")) {
-                String tok = path.substring(8);
-                File f = cadFile;
-                if (f != null && tok.equals(cadToken) && f.exists()) {
+                PickedFile picked = pickedFile;
+                if (picked != null && path.substring(8).equals(picked.token)) {
                     return new WebResourceResponse("application/octet-stream", null, 200, "OK",
-                        headers, new FileInputStream(f));
+                        headers, new FileInputStream(picked.file));
                 }
             }
         } catch (Exception ignored) {}
         return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", headers,
             new java.io.ByteArrayInputStream(new byte[0]));
+    }
+
+    void evaluatePage(String js) {
+        if (webView != null) webView.evaluateJavascript(js, null);
     }
 
     private String queryFileName(Uri uri) {
@@ -325,11 +360,28 @@ public class MainActivity extends Activity {
         webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         WebView.setWebContentsDebuggingEnabled(false);
 
+        documents = new PdfDocuments(this);
         webView.addJavascriptInterface(new AndroidBridge(), "Android");
+        webView.addJavascriptInterface(documents, "PdfAndroid");
 
         // WebView shows NO UI for window.alert()/confirm()/prompt() unless the host
         // supplies a WebChromeClient — without this they silently do nothing.
         webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                return documents.showDocChooser(cb, params);
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                runOnUiThread(() -> documents.requestCamera(request));
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                documents.cancelCamera(request);
+            }
+
             @Override
             public boolean onJsAlert(WebView view, String url, String message, final JsResult result) {
                 new AlertDialog.Builder(MainActivity.this)
@@ -376,16 +428,16 @@ public class MainActivity extends Activity {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
                 String url = req.getUrl().toString();
-                return !url.startsWith("file://") && !url.startsWith("about:");
+                return !HOME_URL.equals(url);
             }
             @Override
             public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
-                WebResourceResponse r = interceptCad(req.getUrl());
+                WebResourceResponse r = interceptAsset(req.getUrl());
                 return r != null ? r : super.shouldInterceptRequest(view, req);
             }
             @Override
             public void onPageFinished(WebView view, String url) {
-                if (url == null || !url.startsWith("file:///android_asset/")) return;
+                if (!HOME_URL.equals(url)) return;
                 pageReady = true;
                 Uri u = pendingViewUri;
                 pendingViewUri = null;
@@ -428,7 +480,7 @@ public class MainActivity extends Activity {
         }
 
         if (savedInstanceState == null) pendingViewUri = viewUri(getIntent());
-        webView.loadUrl("file:///android_asset/www/index.html");
+        webView.loadUrl(HOME_URL);
     }
 
     private void handleBackPress() {
@@ -446,6 +498,11 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        openRequest.incrementAndGet();
+        PickedFile picked = pickedFile;
+        pickedFile = null;
+        if (picked != null) picked.file.delete();
+        if (documents != null) documents.destroy();
         if (webView != null) {
             webView.stopLoading(); webView.clearHistory();
             webView.removeAllViews(); webView.destroy(); webView = null;
