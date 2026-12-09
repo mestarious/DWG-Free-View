@@ -68,31 +68,16 @@ public class MainActivity extends Activity {
                 String msg;
                 try {
                     byte[] data = Base64.decode(base64Png, Base64.DEFAULT);
-                    String fn = (name == null || name.isEmpty() ? "drawing"
-                        : name.replaceAll("[^A-Za-z0-9._-]", "_")) + "_" + System.currentTimeMillis() + ".png";
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        android.content.ContentValues cv = new android.content.ContentValues();
-                        cv.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, fn);
-                        cv.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
-                        cv.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/DWGFreeView");
-                        Uri u = getContentResolver().insert(
-                            android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
-                        if (u == null) throw new java.io.IOException("insert failed");
-                        try (java.io.OutputStream os = getContentResolver().openOutputStream(u)) {
-                            if (os == null) throw new java.io.IOException("no stream");
-                            os.write(data);
-                        }
-                        msg = "Image saved to Pictures/DWGFreeView";
-                    } else {
-                        File f = new File(getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES), fn);
-                        try (FileOutputStream os = new FileOutputStream(f)) { os.write(data); }
-                        msg = "Image saved to " + f.getAbsolutePath();
-                    }
+                    if (data.length == 0) throw new java.io.IOException("Empty image");
+                    String stem = name == null ? "" : name.replaceAll("[^A-Za-z0-9._-]", "_");
+                    if (stem.isEmpty() || stem.startsWith(".")) stem = "drawing" + stem;
+                    String filename = stem.substring(0, Math.min(110, stem.length())) + "_" + System.currentTimeMillis() + ".png";
+                    msg = "Image saved to " + saveCadImage(data, filename);
                 } catch (Exception e) {
                     msg = "Could not save the image.";
                 }
                 final String m = msg;
-                runOnUiThread(() -> webView.evaluateJavascript("toast(" + JSONObject.quote(m) + ");", null));
+                runOnUiThread(() -> evaluatePage("toast(" + JSONObject.quote(m) + ");"));
             }).start();
         }
 
@@ -101,6 +86,44 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void pickFile() { showWorkspacePicker(REQ_PICK_FILE); }
+    }
+
+    private String saveCadImage(byte[] bytes, String filename) throws java.io.IOException {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            android.content.ContentValues values = new android.content.ContentValues();
+            values.put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, filename);
+            values.put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png");
+            values.put(android.provider.MediaStore.Images.Media.RELATIVE_PATH, "Pictures/DWGFreeView");
+            values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 1);
+            Uri image = getContentResolver().insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values);
+            if (image == null) throw new java.io.IOException("Could not create image");
+            boolean saved = false;
+            try {
+                try (java.io.OutputStream output = getContentResolver().openOutputStream(image)) {
+                    if (output == null) throw new java.io.IOException("Could not open image");
+                    output.write(bytes);
+                }
+                values.clear();
+                values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0);
+                saved = getContentResolver().update(image, values, null, null) > 0;
+                if (!saved) throw new java.io.IOException("Could not publish image");
+                return "Pictures/DWGFreeView";
+            } finally {
+                if (!saved) getContentResolver().delete(image, null, null);
+            }
+        }
+        File directory = getExternalFilesDir(android.os.Environment.DIRECTORY_PICTURES);
+        if (directory == null) directory = new File(getFilesDir(), "Pictures");
+        if (!directory.isDirectory() && !directory.mkdirs()) throw new java.io.IOException("Could not create Pictures folder");
+        File target = new File(directory, filename);
+        File temp = File.createTempFile("cad-image-", ".png", directory);
+        try {
+            try (FileOutputStream output = new FileOutputStream(temp)) { output.write(bytes); }
+            if (!temp.renameTo(target)) throw new java.io.IOException("Could not save image");
+            return target.getAbsolutePath();
+        } finally {
+            temp.delete();
+        }
     }
 
     private void showWorkspacePicker(int requestCode) {

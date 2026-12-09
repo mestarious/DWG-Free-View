@@ -19,7 +19,7 @@
   // $INSUNITS → [label, metres per unit]
   const INSUNITS = { 1: ['in', 0.0254], 2: ['ft', 0.3048], 3: ['mi', 1609.344], 4: ['mm', 0.001], 5: ['cm', 0.01],
     6: ['m', 1], 7: ['km', 1000], 10: ['yd', 0.9144], 14: ['dm', 0.1], 15: ['dam', 10], 16: ['hm', 100] };
-  const UNIT_CHOICES = [['mm', 0.001], ['cm', 0.01], ['m', 1], ['km', 1000], ['in', 0.0254], ['ft', 0.3048], ['yd', 0.9144]];
+  const UNIT_CHOICES = [4, 5, 6, 7, 1, 2, 10, 3, 14, 15, 16].map(code => INSUNITS[code]);
   const ASSET_ORIGIN = 'https://appassets.cce/';
   const MAX_DEPTH = 8, MAX_PRIMS = 600000;
   const SNAP_PX = 16, TAP_SLOP = 8;
@@ -27,6 +27,7 @@
   const TAU = Math.PI * 2;
 
   /* ---------- small helpers ---------- */
+  const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
   const P = p => ({ x: +((p && p.x) || 0), y: +((p && p.y) || 0) });
   const num = (v, d) => (typeof v === 'number' && isFinite(v)) ? v : d;
   const extZneg = e => !!(e && typeof e.z === 'number' && e.z < -1e-9);
@@ -52,10 +53,12 @@
     Math.abs(m[0] * m[2] + m[1] * m[3]) < 1e-9 * (m[0] * m[0] + m[1] * m[1] + 1e-300) + 1e-12;
 
   /* ---------- geometry (pure; unit-tested) ---------- */
+  function arcSweep(a0, a1) {
+    const delta = a1 - a0;
+    return delta >= TAU ? TAU : ((delta % TAU + TAU) % TAU || TAU);
+  }
   function arcPoints(cx, cy, r, a0, a1, out) {
-    let sweep = a1 - a0;
-    while (sweep <= 0) sweep += TAU;
-    if (sweep > TAU) sweep = TAU;
+    const sweep = arcSweep(a0, a1);
     const n = Math.max(4, Math.ceil(sweep / TAU * 96));
     for (let i = 0; i <= n; i++) { const t = a0 + sweep * i / n; out.push(cx + r * Math.cos(t), cy + r * Math.sin(t)); }
     return out;
@@ -93,11 +96,13 @@
   }
   /* Exact area & perimeter of a closed bulged polyline */
   function polyAreaPerim(vs) {
+    if (!vs.length) return { area: 0, perim: 0 };
     let a = 0, per = 0;
+    const { x, y } = vs[0];
     const n = vs.length;
     for (let i = 0; i < n; i++) {
       const p = vs[i], q = vs[(i + 1) % n], b = p.b || 0;
-      a += p.x * q.y - q.x * p.y;
+      a += (p.x - x) * (q.y - y) - (q.x - x) * (p.y - y);
       if (Math.abs(b) > 1e-9 && (p.x !== q.x || p.y !== q.y)) {
         const arc = bulgeArc(p.x, p.y, q.x, q.y, b);
         a += 2 * arc.segArea; per += arc.len;
@@ -107,12 +112,14 @@
   }
   function flatAreaPerim(f, closed) {
     let a = 0, per = 0;
+    const ox = f[0], oy = f[1];
     const n = f.length / 2;
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
       if (!closed && j === 0) break;
       const x1 = f[2 * i], y1 = f[2 * i + 1], x2 = f[2 * j], y2 = f[2 * j + 1];
-      a += x1 * y2 - x2 * y1; per += Math.hypot(x2 - x1, y2 - y1);
+      a += (x1 - ox) * (y2 - oy) - (x2 - ox) * (y1 - oy);
+      per += Math.hypot(x2 - x1, y2 - y1);
     }
     return { area: Math.abs(a / 2), perim: per };
   }
@@ -321,15 +328,15 @@
   }
 
   function normaliseLibreDwg(db) {
-    const layers = {};
+    const layers = Object.create(null);
     ((db.tables && db.tables.LAYER && db.tables.LAYER.entries) || []).forEach(l => {
       layers[l.name] = { aci: Math.abs(l.colorIndex == null ? 7 : l.colorIndex), rgb: undefined, hidden: !!l.off || !!l.frozen || l.colorIndex < 0 };
     });
-    const blocks = {};
+    const blocks = Object.create(null);
     let msEnts = null;
-    const layerByHandle = {};
+    const layerByHandle = Object.create(null);
     ((db.tables && db.tables.LAYER && db.tables.LAYER.entries) || []).forEach(l => { if (l.handle != null) layerByHandle[String(l.handle)] = l.name; });
-    const layoutInfo = {};
+    const layoutInfo = Object.create(null);
     ((db.objects && db.objects.LAYOUT) || []).forEach(l => { if (l.paperSpaceTableId) layoutInfo[String(l.paperSpaceTableId)] = { name: l.layoutName, order: +l.tabOrder || 0 }; });
     // A sheet's first VIEWPORT is the sheet itself; the rest are windows onto model space.
     const viewportsOf = ents => ents.filter(e => e.type === 'VIEWPORT')
@@ -362,10 +369,10 @@
     return { layers, blocks, ents: msEnts, ms: msEnts, vps: [], layouts, active, insunits: (db.header && db.header.INSUNITS) | 0 };
   }
   function normaliseDxf(d) {
-    const layers = {};
+    const layers = Object.create(null);
     const lt = d.tables && d.tables.layer && d.tables.layer.layers;
     if (lt) Object.keys(lt).forEach(n => { const l = lt[n]; layers[n] = { aci: l.colorIndex == null ? 7 : l.colorIndex, hidden: l.visible === false || !!l.frozen }; });
-    const blocks = {};
+    const blocks = Object.create(null);
     Object.keys(d.blocks || {}).forEach(n => {
       const b = d.blocks[n];
       blocks[n] = { base: P(b.position), ents: (b.entities || []).map(e => normEnt(e, 'dxf')).filter(Boolean) };
@@ -435,6 +442,33 @@
   }
 
   /* ---------- flatten → world-space primitives ---------- */
+  // A ring at an odd nesting depth is a hole in its immediate parent region.
+  function hatchRegions(rings) {
+    const sorted = rings.slice().sort((a, b) => b.area - a.area);
+    const nested = [], regions = [];
+    for (const ring of sorted) {
+      const [x, y] = ring.f;
+      let parent;
+      for (let i = nested.length - 1; i >= 0; i--) {
+        const outer = nested[i].ring;
+        if (outer.area > ring.area && inRect(outer.bbox, x, y) && pointInPoly(outer.f, x, y)) { parent = nested[i]; break; }
+      }
+      const hole = !!parent && !parent.hole;
+      nested.push({ ring, hole });
+      if (!hole) {
+        ring.holes = [];
+        ring.netArea = ring.area;
+        ring.totalPerimeter = ring.perim;
+        regions.push(ring);
+      } else {
+        parent.ring.holes.push(ring.f);
+        parent.ring.netArea -= ring.area;
+        parent.ring.totalPerimeter += ring.perim;
+      }
+    }
+    return regions.map(ring => ({ ...ring, area: ring.netArea, perim: ring.totalPerimeter }));
+  }
+
   function flatten(model, opts) {
     opts = opts || {};
     const out = {
@@ -455,7 +489,7 @@
       if (aci === 0) return inh.rgb;                         // BYBLOCK
       if (aci === 256) {                                    // BYLAYER (layer "0" inside blocks inherits)
         if (layer === '0' && inh.depth > 0) return inh.rgb;
-        const L = model.layers[layer]; aci = L ? L.aci : 7;
+        aci = hasOwn(model.layers, layer) ? model.layers[layer].aci : 7;
       }
       return aci === 7 || aci < 1 || aci > 255 ? -1 : ACI[aci];
     }
@@ -465,16 +499,23 @@
       const ln = layerOf(e, inh);
       if (curVp && curVp.frozen.indexOf(ln) >= 0) return true;
       if (off) return off.has(ln);
-      const L = model.layers[ln]; return !!(L && L.hidden);
+      return hasOwn(model.layers, ln) && !!model.layers[ln].hidden;
     }
-    let curTy = '', curLy = '', curClip = 0, curVp = null, cr = null;
+    let visited = 0, curTy = '', curLy = '', curClip = 0, curVp = null, cr = null;
     const outside = (x, y) => x < cr[0] || x > cr[2] || y < cr[1] || y > cr[3];
     function ext(x, y) { if (curClip) return; if (x < out.minX) out.minX = x; if (x > out.maxX) out.maxX = x; if (y < out.minY) out.minY = y; if (y > out.maxY) out.maxY = y; }
     function tf(m, f) { const g = new Array(f.length); for (let i = 0; i < f.length; i += 2) { const x = f[i], y = f[i + 1]; g[i] = m[0] * x + m[2] * y + m[4]; g[i + 1] = m[1] * x + m[3] * y + m[5]; ext(g[i], g[i + 1]); } return g; }
     function snap(m, x, y, k) { const X = m[0] * x + m[2] * y + m[4], Y = m[1] * x + m[3] * y + m[5]; if (curClip && outside(X, Y)) return; out.snaps.push(X, Y, k); }
-    function prim(k, f, fill, r, seg) {
+    function prim(k, f, fill, r, seg, circle) {
       if (f.length < 4) return;
-      const p = { k, f, fill: !!fill, ty: curTy, ly: curLy }; if (r) p.r = r; if (seg) p.seg = true;
+      const p = { k, f, fill: !!fill, ty: curTy, ly: curLy };
+      if (r && circle) {
+        const { c, m, sweep } = circle;
+        p.r = r;
+        p.center = { x: m[0] * c.x + m[2] * c.y + m[4], y: m[1] * c.x + m[3] * c.y + m[5] };
+        p.arc = sweep * r;
+      }
+      if (seg) p.seg = true;
       if (curClip) {
         let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
         for (let i = 0; i < f.length; i += 2) { if (f[i] < x0) x0 = f[i]; if (f[i] > x1) x1 = f[i]; if (f[i + 1] < y0) y0 = f[i + 1]; if (f[i + 1] > y1) y1 = f[i + 1]; }
@@ -483,7 +524,7 @@
       }
       out.prims.push(p); out.count++;
     }
-    function shape(m, fLocal, exact, label) {
+    function shape(m, fLocal, exact, label, shapes = out.shapes) {
       const g = tf(m, fLocal);
       let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
       for (let i = 0; i < g.length; i += 2) { if (g[i] < bx0) bx0 = g[i]; if (g[i] > bx1) bx1 = g[i]; if (g[i + 1] < by0) by0 = g[i + 1]; if (g[i + 1] > by1) by1 = g[i + 1]; }
@@ -491,12 +532,12 @@
       const sampled = flatAreaPerim(g, true);
       if (exact) { area = exact.area * Math.abs(det(m)); perim = isSimilarity(m) ? exact.perim * Math.sqrt(Math.abs(det(m))) : sampled.perim; }
       else { area = sampled.area; perim = sampled.perim; }
-      if (area > 0 && !(curClip && (bx1 < cr[0] || bx0 > cr[2] || by1 < cr[1] || by0 > cr[3]))) out.shapes.push({ f: g, bbox: [bx0, by0, bx1, by1], area, perim, label });
+      if (area > 0 && !(curClip && (bx1 < cr[0] || bx0 > cr[2] || by1 < cr[1] || by0 > cr[3]))) shapes.push({ f: g, bbox: [bx0, by0, bx1, by1], area, perim, label, cl: curClip, ly: curLy });
       return g;
     }
     function walk(ents, m, inh, stack) {
       for (let i = 0; i < ents.length; i++) {
-        if (out.count > MAX_PRIMS) { out.truncated = true; return; }
+        if (out.truncated || ++visited > MAX_PRIMS * 2 || out.count >= MAX_PRIMS) { out.truncated = true; return; }
         const e = ents[i];
         if (layerHidden(e, inh)) continue;
         const rgb = resolveColour(e, inh);
@@ -515,13 +556,13 @@
             let vs = e.v;
             if (closed && vs.length > 2 && vs[0].x === vs[vs.length - 1].x && vs[0].y === vs[vs.length - 1].y) vs = vs.slice(0, -1);
             const fl = polyPoints(vs, closed);
-            if (closed && vs.length > 2) prim(k, shape(M, fl, polyAreaPerim(vs), e.t === 'F' ? 'Solid' : 'Polyline'), e.fill);
+            if (closed && vs.length >= 2) prim(k, shape(M, fl, polyAreaPerim(vs), e.t === 'F' ? 'Solid' : 'Polyline'), e.fill);
             else prim(k, tf(M, fl), e.fill);
             for (let j = 0; j < vs.length; j++) {
               snap(M, vs[j].x, vs[j].y, SNAP_END);
               if (!closed && j === vs.length - 1) break;
               const q = vs[(j + 1) % vs.length], b = vs[j].b || 0;
-              if (Math.abs(b) > 1e-9) {
+              if (Math.abs(b) > 1e-9 && (vs[j].x !== q.x || vs[j].y !== q.y)) {
                 const a = bulgeArc(vs[j].x, vs[j].y, q.x, q.y, b), t = a.a0 + a.sweep / 2;
                 snap(M, a.cx + a.r * Math.cos(t), a.cy + a.r * Math.sin(t), SNAP_MID); snap(M, a.cx, a.cy, SNAP_CEN);
               } else snap(M, (vs[j].x + q.x) / 2, (vs[j].y + q.y) / 2, SNAP_MID);
@@ -530,14 +571,14 @@
           }
           case 'C': {
             const fl = arcPoints(e.c.x, e.c.y, e.r, 0, TAU, []);
-            prim(k, shape(M, fl, { area: Math.PI * e.r * e.r, perim: TAU * e.r }, 'Circle'), false, rs);
+            prim(k, shape(M, fl, { area: Math.PI * e.r * e.r, perim: TAU * e.r }, 'Circle'), false, rs, false, { c: e.c, m: M, sweep: TAU });
             snap(M, e.c.x, e.c.y, SNAP_CEN);
             for (let q = 0; q < 4; q++) snap(M, e.c.x + e.r * Math.cos(q * Math.PI / 2), e.c.y + e.r * Math.sin(q * Math.PI / 2), SNAP_NODE);
             break;
           }
           case 'A': {
-            prim(k, tf(M, arcPoints(e.c.x, e.c.y, e.r, e.a0, e.a1, [])), false, rs);
-            let sw = e.a1 - e.a0; while (sw <= 0) sw += TAU;
+            const sw = arcSweep(e.a0, e.a1);
+            prim(k, tf(M, arcPoints(e.c.x, e.c.y, e.r, e.a0, e.a1, [])), false, rs, false, { c: e.c, m: M, sweep: sw });
             snap(M, e.c.x + e.r * Math.cos(e.a0), e.c.y + e.r * Math.sin(e.a0), SNAP_END);
             snap(M, e.c.x + e.r * Math.cos(e.a1), e.c.y + e.r * Math.sin(e.a1), SNAP_END);
             snap(M, e.c.x + e.r * Math.cos(e.a0 + sw / 2), e.c.y + e.r * Math.sin(e.a0 + sw / 2), SNAP_MID);
@@ -560,26 +601,37 @@
           case 'S': {
             const fl = e.ctrl.length > 1 ? bspline(e.deg, e.knots, e.ctrl, []) : catmull(e.fit, []);
             const n = fl.length;
+            if (n < 4) break;
             if (n >= 8 && Math.hypot(fl[0] - fl[n - 2], fl[1] - fl[n - 1]) < 1e-9 * (1 + Math.abs(fl[0]))) prim(k, shape(M, fl, null, 'Spline'));
             else prim(k, tf(M, fl));
             snap(M, fl[0], fl[1], SNAP_END); snap(M, fl[n - 2], fl[n - 1], SNAP_END);
             break;
           }
           case 'H': {
-            const local = [];
+            const local = [], rings = [];
             e.loops.forEach(lp => {
+              let path, exact;
               if (lp.v) {
-                let vs = lp.v; if (vs.length > 2 && vs[0].x === vs[vs.length - 1].x && vs[0].y === vs[vs.length - 1].y) vs = vs.slice(0, -1);
-                const fl = polyPoints(vs, true);
-                if (e.pat) { local.push(fl); shape(M, fl, polyAreaPerim(vs), 'Hatch'); }
-                else prim(k, shape(M, fl, polyAreaPerim(vs), 'Hatch'), e.solid);
-              } else if (e.pat) { local.push(lp.f); shape(M, lp.f.concat(lp.f[0], lp.f[1]), null, 'Hatch'); }
-              else prim(k, shape(M, lp.f.concat(lp.f[0], lp.f[1]), null, 'Hatch'), e.solid);
+                let vs = lp.v;
+                if (vs.length > 2 && vs[0].x === vs[vs.length - 1].x && vs[0].y === vs[vs.length - 1].y) vs = vs.slice(0, -1);
+                path = polyPoints(vs, true);
+                exact = polyAreaPerim(vs);
+              } else path = lp.f.concat(lp.f[0], lp.f[1]);
+              local.push(path);
+              const boundary = shape(M, path, exact, 'Hatch', rings);
+              if (!e.pat) prim(k, boundary);
             });
-            // Pattern hatch: draw the pattern lines (the boundary itself is not part of a hatch).
+            const regions = hatchRegions(rings);
+            out.shapes.push(...regions);
+            if (e.solid && regions.length) {
+              const contours = regions.flatMap(region => [region.f, ...region.holes]);
+              out.prims.push({ ty: 'H', ly: curLy, k, cl: curClip, f: contours[0], contours });
+            }
+            // Pattern lines are drawn separately, with the same even-odd holes as the solid fill.
             if (e.pat && out.hsegs < 1500000) {
               const segs = hatchSegments(local, e.pat);
-              if (segs) { out.hsegs += segs.length / 4; prim(k, tf(M, segs), false, 0, true); }
+              if (segs?.length) { out.hsegs += segs.length / 4; prim(k, tf(M, segs), false, 0, true); }
+              else local.forEach(path => prim(k, tf(M, path)));
             }
             break;
           }
@@ -587,6 +639,7 @@
             const x = M[0] * e.p.x + M[2] * e.p.y + M[4], y = M[1] * e.p.x + M[3] * e.p.y + M[5];
             if (curClip && outside(x, y)) break;
             ext(x, y); out.snaps.push(x, y, SNAP_NODE);
+            prim(k, [x, y, x, y]);
             break;
           }
           case 'T': {
@@ -597,15 +650,16 @@
             const h = e.h * Math.sqrt(Math.abs(det(M)));
             if (curClip && outside(x, y)) break;
             ext(x, y);
-            out.texts.push({ x, y, h, rot, lines: e.lines, ax: e.ax, ay: e.ay, k, m: !!e.m, cl: curClip, w: e.w > 0 && e.h > 0 ? e.w / e.h : 0 });
+            out.texts.push({ x, y, h, rot, lines: e.lines, ax: e.ax, ay: e.ay, k, m: !!e.m, cl: curClip, ly: curLy, w: e.w > 0 && e.h > 0 ? e.w / e.h : 0 });
             break;
           }
           case 'I': {
-            const blk = model.blocks[e.name];
+            const blk = hasOwn(model.blocks, e.name) ? model.blocks[e.name] : null;
             if (!blk || stack.length >= MAX_DEPTH || stack.indexOf(e.name) >= 0) break;
             const childInh = { rgb, layer: e.layer === '0' && inh.depth > 0 ? inh.layer : e.layer, depth: inh.depth + 1 };
             const c = Math.cos(e.rot), s = Math.sin(e.rot);
-            for (let r = 0; r < e.rows; r++) for (let cI = 0; cI < e.cols; cI++) {
+            for (let r = 0; r < e.rows && !out.truncated; r++) for (let cI = 0; cI < e.cols && !out.truncated; cI++) {
+              if (++visited > MAX_PRIMS * 2) { out.truncated = true; break; }
               const ox = cI * e.cs, oy = r * e.rs;
               const px = e.p.x + ox * c - oy * s, py = e.p.y + ox * s + oy * c;
               const B = e.dim ? M : mul(M, trs(px, py, e.rot, e.sx, e.sy, blk.base.x, blk.base.y));
@@ -622,15 +676,16 @@
     walk(model.ents, I, root, []);
     // Sheet viewports: draw model space through each window, scaled and clipped to it.
     (model.vps || []).forEach(vp => {
-      if (out.count > MAX_PRIMS) { out.truncated = true; return; }
+      if (out.truncated || ++visited > MAX_PRIMS * 2 || out.count >= MAX_PRIMS) { out.truncated = true; return; }
       const x0 = vp.c.x - vp.w / 2, y0 = vp.c.y - vp.h / 2, x1 = vp.c.x + vp.w / 2, y1 = vp.c.y + vp.h / 2;
       ext(x0, y0); ext(x1, y1);
       if (!layerHidden(vp, root)) { curTy = 'P'; curLy = vp.layer; prim(colourKey(resolveColour(vp, root)), [x0, y0, x1, y0, x1, y1, x0, y1, x0, y0]); }
-      if (!vp.ok || !model.ms) return;
-      const sc = vp.h / vp.vh, c = Math.cos(vp.tw), sn = Math.sin(vp.tw);
+      const sc = vp.h / vp.vh;
+      if (!vp.ok || !model.ms || !Number.isFinite(sc) || sc <= 0) return;
+      const c = Math.cos(vp.tw), sn = Math.sin(vp.tw);
       const M = [sc * c, sc * sn, -sc * sn, sc * c,
         vp.c.x - sc * (c * vp.tg.x - sn * vp.tg.y + vp.vc.x), vp.c.y - sc * (sn * vp.tg.x + c * vp.tg.y + vp.vc.y)];
-      out.clips.push({ r: [x0, y0, x1, y1], s: sc });
+      out.clips.push({ r: [x0, y0, x1, y1], s: sc, transform: M });
       curClip = out.clips.length; cr = [x0, y0, x1, y1]; curVp = vp;
       walk(model.ms, M, root, []);
       curClip = 0; curVp = null; cr = null;
@@ -696,7 +751,9 @@
     return bytes;
   }
   async function wasmModule() {
-    if (!eng.wasmModule) eng.wasmModule = await WebAssembly.compile(shrinkInitialHeap(await fetchAsset('vendor/libredwg/libredwg-web.wasm')));
+    if (!eng.wasmModule) eng.wasmModule = fetchAsset('vendor/libredwg/libredwg-web.wasm')
+      .then(bytes => WebAssembly.compile(shrinkInitialHeap(bytes)))
+      .catch(err => { eng.wasmModule = null; throw err; });
     return eng.wasmModule;
   }
   async function dwgLib(fresh) {
@@ -741,34 +798,47 @@
      works from the app's file:// page. */
   async function workerUrl() {
     if (!eng.workerUrl) {
-      const [a, b] = await Promise.all([fetchAsset('vendor/libredwg/libredwg.bundle.js'), fetchAsset('cad-viewer.js')]);
-      const dec = x => new TextDecoder('utf-8').decode(x);
-      eng.workerUrl = URL.createObjectURL(new Blob(['var window=self;\n', dec(a), '\n', dec(b)], { type: 'text/javascript' }));
+      eng.workerUrl = Promise.all([fetchAsset('vendor/libredwg/libredwg.bundle.js'), fetchAsset('cad-viewer.js')])
+        .then(([a, b]) => URL.createObjectURL(new Blob(['var window=self;\n', a, '\n', b], { type: 'text/javascript' })))
+        .catch(err => { eng.workerUrl = null; throw err; });
     }
     return eng.workerUrl;
   }
   async function parseDwgInWorker(buf, onStage) {
-    const job = eng.job = { worker: null, cancel: null, cancelled: false };
-    const check = () => { if (job.cancelled) throw new Error('cancelled'); };
+    const job = eng.job = { cancel: null, cancelled: false };
     onStage('engine');
-    const [url, mod] = await Promise.all([workerUrl(), wasmModule()]);
-    check();
-    return new Promise((res, rej) => {
-      let w, settled = false;
-      const end = (fn, v) => { if (settled) return; settled = true; try { w && w.terminate(); } catch (e) {} if (eng.job === job) eng.job = null; fn(v); };
-      job.cancel = () => { job.cancelled = true; end(rej, new Error('cancelled')); };
-      try { w = job.worker = new Worker(url); } catch (e) { const er = new Error('noworker'); end(rej, er); return; }
-      w.onmessage = ev => {
-        const d = ev.data || {};
-        if (d.stage) onStage(d.stage);
-        else if (d.model) end(res, d.model);
-        else if (d.error) end(rej, new Error(d.error));
-      };
-      w.onerror = ev => { if (ev && ev.preventDefault) ev.preventDefault(); end(rej, new Error('noworker')); };
-      try { w.postMessage({ mod, buf: buf.slice(0) }); } catch (e) { end(rej, new Error('noworker')); }
-    });
+    try {
+      const [url, mod] = await Promise.all([workerUrl(), wasmModule()]);
+      if (job.cancelled) throw openCancelled();
+      return await new Promise((res, rej) => {
+        let w, settled = false;
+        const end = (fn, value) => { if (!settled) { settled = true; if (w) w.terminate(); fn(value); } };
+        job.cancel = () => end(rej, openCancelled());
+        try { w = new Worker(url); } catch (e) { end(rej, new Error('noworker')); return; }
+        w.onmessage = ev => {
+          if (settled) return;
+          const d = ev.data || {};
+          if (d.stage) onStage(d.stage);
+          else if (d.model) end(res, d.model);
+          else if (d.error) end(rej, new Error(d.error));
+        };
+        w.onerror = ev => { ev.preventDefault(); end(rej, new Error('noworker')); };
+        const copy = buf.slice(0);
+        try { w.postMessage({ mod, buf: copy }, [copy]); } catch (e) { end(rej, new Error('noworker')); }
+      });
+    } finally {
+      if (eng.job === job) eng.job = null;
+    }
   }
-  function cancelOpen() { const j = eng.job; if (j) { j.cancelled = true; if (j.cancel) j.cancel(); } }
+  let openGeneration = 0;
+  function openCancelled() { return Object.assign(new Error('Opening cancelled.'), { name: 'AbortError' }); }
+  function cancelOpen() {
+    openGeneration++;
+    const j = eng.job;
+    if (j) { j.cancelled = true; if (j.cancel) j.cancel(); }
+    V.loading = false;
+    setLoading(false);
+  }
   async function parseDxf(buf) {
     const head = new Uint8Array(buf, 0, Math.min(22, buf.byteLength));
     if (String.fromCharCode.apply(null, head).indexOf('AutoCAD Binary DXF') === 0) throw new Error('This is a binary DXF. Save it as an ASCII DXF (or open the DWG) instead.');
@@ -781,21 +851,33 @@
 
   /* ---------- viewer state ---------- */
   const V = {
-    flat: null, fileName: '', ext: '', canvas: null, ctx: null, dpr: 1, W: 0, H: 0,
+    flat: null, fileName: '', fileKey: '', ext: '', canvas: null, ctx: null, dpr: 1, W: 0, H: 0,
     cx: 0, cy: 0, s: 1, ox: 0, oy: 0,     // view centre (world, offset-relative), pixels per unit, world origin offset
     tool: 'pan', pts: [], closedArea: false, picked: null, snapMark: null,
     unit: 'mm', toM: 0.001, unitFromFile: false, dark: true,
     paths: null, grid: null, pointers: new Map(), gesture: null, lastTap: 0, raf: 0, lastResult: null,
     cache: null, cacheView: null, lastWheel: 0, settle: 0,
     marks: [], undoS: [], redoS: [], color: '#facc15', mono: false, layout: 0, drag: null, moveSel: -1, pend: null, cat: null, toolId: 'pan', single: false, prec: null, layerPrev: null,
-    model: null, layerOff: new Set(), info: null, finds: [], findIdx: -1, findMark: null, pbb: null
+    model: null, layerOff: new Set(), info: null, finds: [], findQuery: '', findIdx: -1, findMark: null, pbb: null,
+    loading: false
   };
 
   function buildPaths() {
     const f = V.flat, ox = V.ox, oy = V.oy;
-    const groups = [];                                  // [clip index] → { strokes[colour], fills[colour] }
+    const groups = [], points = [];
     f.prims.forEach(p => {
-      const gr = groups[p.cl | 0] || (groups[p.cl | 0] = { strokes: [], fills: [] });
+      const gr = groups[p.cl | 0] || (groups[p.cl | 0] = { strokes: [], fills: [], hatches: [] });
+      if (p.ty === 'O') { points.push(p); return; }
+      if (p.contours) {
+        const path = new Path2D();
+        p.contours.forEach(contour => {
+          path.moveTo(contour[0] - ox, contour[1] - oy);
+          for (let i = 2; i < contour.length; i += 2) path.lineTo(contour[i] - ox, contour[i + 1] - oy);
+          path.closePath();
+        });
+        gr.hatches.push({ k: p.k, path });
+        return;
+      }
       const set = p.fill ? gr.fills : gr.strokes;
       const path = set[p.k] || (set[p.k] = new Path2D());
       const g = p.f;
@@ -804,7 +886,7 @@
       for (let i = 2; i < g.length; i += 2) path.lineTo(g[i] - ox, g[i + 1] - oy);
       if (p.fill) path.closePath();
     });
-    V.paths = groups;
+    V.paths = groups; V.pointMarks = points;
     const bb = V.pbb = new Float64Array(f.prims.length * 4);
     f.prims.forEach((p, n) => {
       let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; const g = p.f;
@@ -831,53 +913,80 @@
     for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const a = g.cells.get(i + ',' + j); if (a) visit(a); }
     return best;
   }
-  function pickShape(wx, wy) {
+  function pickShape(wx, wy, kind) {
     let best = null;
     for (const sh of V.flat.shapes) {
+      if (kind && sh.label !== kind) continue;
       const b = sh.bbox;
+      if (sh.cl && !inRect(V.flat.clips[sh.cl - 1].r, wx, wy)) continue;
       if (wx < b[0] || wx > b[2] || wy < b[1] || wy > b[3]) continue;
       if (best && sh.area >= best.area) continue;
-      if (pointInPoly(sh.f, wx, wy)) best = sh;
+      if (pointInPoly(sh.f, wx, wy) && !sh.holes?.some(ring => pointInPoly(ring, wx, wy))) best = sh;
     }
     return best;
   }
 
   /* Nearest drawn object to a tap (for the Info tool) */
-  function pickPrim(wx, wy, tol) {
+  function pickPrim(wx, wy, tol, curveOnly = false) {
     const f = V.flat, bb = V.pbb; if (!f || !bb) return null;
     let best = null, bd = tol;
     for (let n = 0; n < f.prims.length; n++) {
       if (wx < bb[4 * n] - bd || wx > bb[4 * n + 2] + bd || wy < bb[4 * n + 1] - bd || wy > bb[4 * n + 3] + bd) continue;
-      if (f.prims[n].seg) continue;                          // hatch pattern lines are not pickable objects
-      const g = f.prims[n].f;
+      const primitive = f.prims[n];
+      if (primitive.seg || primitive.contours || (curveOnly && !primitive.r)) continue;
+      if (primitive.cl && !inRect(f.clips[primitive.cl - 1].r, wx, wy)) continue;
+      const g = primitive.f;
       for (let i = 0; i + 3 < g.length; i += 2) {
         const ax = g[i], ay = g[i + 1], dx = g[i + 2] - ax, dy = g[i + 3] - ay, l2 = dx * dx + dy * dy;
         const t = l2 ? Math.max(0, Math.min(1, ((wx - ax) * dx + (wy - ay) * dy) / l2)) : 0;
         const d = Math.hypot(wx - ax - t * dx, wy - ay - t * dy);
-        if (d < bd) { bd = d; best = f.prims[n]; }
+        if (d < bd) { bd = d; best = primitive; }
+      }
+    }
+    if (!curveOnly) {
+      const label = pickLabel(wx, wy);
+      if (label) return label;
+      if (!best) {
+        const region = pickShape(wx, wy, 'Hatch');
+        if (region) best = { ...region, ty: 'H', region: true };
       }
     }
     return best;
   }
-  /* True length of a sampled circle / arc: undo the chord shortening of the polyline */
-  function arcLen(p) {
-    const n = p.f.length / 2 - 1, per = flatAreaPerim(p.f, false).perim;
-    if (!p.r || n < 1) return per;
-    const half = Math.asin(Math.min(1, per / n / (2 * p.r)));
-    return half > 0 ? 2 * p.r * half * n : per;
+  function pickLabel(wx, wy) {
+    for (let i = V.flat.texts.length - 1; i >= 0; i--) {
+      const t = V.flat.texts[i], height = t.h * V.s;
+      if (height < 3 || (t.cl && !inRect(V.flat.clips[t.cl - 1].r, wx, wy))) continue;
+      const x = wx - t.x, y = wy - t.y, c = Math.cos(t.rot), s = Math.sin(t.rot);
+      const px = (x * c + y * s) * V.s, py = (x * s - y * c) * V.s;
+      const lines = t.wl || t.lines;
+      const width = lines.reduce((max, line) => Math.max(max, line.length), 0) * height * 0.75;
+      const totalHeight = height * (1.3 + (lines.length - 1) * 1.667);
+      const top = t.ay === 'top' ? 0 : t.ay === 'middle' ? -totalHeight / 2 : -totalHeight;
+      if (px >= -width * t.ax - 3 && px <= width * (1 - t.ax) + 3 && py >= top - 3 && py <= top + totalHeight + 3)
+        return { ...t, ty: 'T', f: [t.x, t.y, t.x, t.y] };
+    }
+    return null;
   }
-  const TYPE_NAMES = { L: 'Line', P: 'Polyline', F: 'Solid', C: 'Circle', A: 'Arc', E: 'Ellipse', S: 'Spline', H: 'Hatch' };
+  const TYPE_NAMES = { L: 'Line', P: 'Polyline', F: 'Solid', C: 'Circle', A: 'Arc', E: 'Ellipse', S: 'Spline', H: 'Hatch', O: 'Point', T: 'Text' };
   function describe(p) {
     const g = p.f, n = g.length, closed = n >= 8 && g[0] === g[n - 2] && g[1] === g[n - 1];
     const ap = flatAreaPerim(closed ? g.slice(0, -2) : g, closed);
     const parts = [];
-    if (p.ty === 'L' && n === 4) {
-      const dx = g[2] - g[0], dy = g[3] - g[1];
-      parts.push('Length ' + lenText(ap.perim), 'Angle ' + fmtDeg((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360), 'ΔX ' + fmtLen(Math.abs(dx)), 'ΔY ' + fmtLen(Math.abs(dy)));
+    if (p.ty === 'T') parts.push(p.lines.join(' '), 'Height ' + lenText(p.h));
+    else if (p.ty === 'O') {
+      const point = modelPoint({ x: g[0], y: g[1] }, p.cl);
+      parts.push('X ' + fmtNum(point.x), 'Y ' + fmtNum(point.y));
+    } else if (p.region) parts.push('Perimeter ' + lenText(p.perim), 'Area ' + areaText(p.area));
+    else if (p.ty === 'L' && n === 4) {
+      const a = modelPoint({ x: g[0], y: g[1] }, p.cl), b = modelPoint({ x: g[2], y: g[3] }, p.cl);
+      const dx = b.x - a.x, dy = b.y - a.y;
+      parts.push('Length ' + lenText(ap.perim), 'Angle ' + fmtDeg((Math.atan2(dy, dx) * 180 / Math.PI + 360) % 360),
+        'ΔX ' + fmtLen(Math.abs(dx), 1), 'ΔY ' + fmtLen(Math.abs(dy), 1));
     } else if (p.ty === 'C' && p.r) {
       parts.push('Radius ' + lenText(p.r), 'Diameter ' + fmtLen(2 * p.r), 'Circumference ' + fmtLen(TAU * p.r), 'Area ' + areaText(Math.PI * p.r * p.r));
     } else if (p.ty === 'A' && p.r) {
-      const al = arcLen(p);
+      const al = p.arc;
       parts.push('Radius ' + lenText(p.r), 'Arc length ' + fmtLen(al), 'Angle ' + fmtDeg(al / p.r * 180 / Math.PI));
     } else if (closed) {
       parts.push('Perimeter ' + lenText(ap.perim), 'Area ' + areaText(ap.area));
@@ -892,7 +1001,7 @@
   /* keepBox: re-fit the box that was fitted last time (used when only the canvas size changed) */
   function fit(keepBox) {
     const f = V.flat; if (!f || !V.W) return;
-    const b = (keepBox === true && V.fitRect) || f.fit || [f.minX, f.minY, f.maxX, f.maxY];
+    const b = (keepBox === true && V.fitRect) || (keepBox !== false && f.fit) || [f.minX, f.minY, f.maxX, f.maxY];
     if (!isFinite(b[0]) || !isFinite(b[2])) { requestDraw(); return; }
     V.fitRect = b;
     let w = b[2] - b[0], h = b[3] - b[1];
@@ -918,7 +1027,7 @@
   /* The drawing is rendered into an offscreen cache; taps only repaint the overlay,
      and while a finger is moving a big drawing is shown as a transformed copy of the
      cache, then re-rendered sharp once the gesture settles. */
-  function draw() {
+  function draw(fresh = false) {
     const c = V.canvas, ctx = V.ctx; if (!c || !ctx) return;
     const cache = V.cache || (V.cache = document.createElement('canvas'));
     const view = [V.cx, V.cy, V.s, c.width, c.height, V.dark, V.flat, V.mono];
@@ -926,7 +1035,7 @@
     const big = V.flat && (V.flat.count > 15000 || V.flat.texts.length > 2000);
     const moving = V.pointers.size > 0 || Date.now() - V.lastWheel < 180;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    if (!same && big && moving && cv && cv[3] === c.width && cv[4] === c.height && cv[6] === V.flat && cv[5] === V.dark && cv[7] === V.mono) {
+    if (!fresh && !same && big && moving && cv && cv[3] === c.width && cv[4] === c.height && cv[6] === V.flat && cv[5] === V.dark && cv[7] === V.mono) {
       const k = V.s / cv[2], dpr = V.dpr;
       ctx.fillStyle = V.dark ? '#000000' : '#ffffff'; ctx.fillRect(0, 0, c.width, c.height);
       ctx.setTransform(k, 0, 0, k, (V.W / 2 * (1 - k) + (cv[0] - V.cx) * V.s) * dpr, (V.H / 2 * (1 - k) - (cv[1] - V.cy) * V.s) * dpr);
@@ -959,6 +1068,11 @@
     V.paths.forEach((gr, ci) => {
       if (!gr) return;
       if (ci) { const r = f.clips[ci - 1].r; ctx.save(); ctx.beginPath(); ctx.rect(r[0] - V.ox, r[1] - V.oy, r[2] - r[0], r[3] - r[1]); ctx.clip(); }
+      gr.hatches.forEach(({ k, path }) => {
+        const rgb = f.colours[k];
+        ctx.fillStyle = rgb < 0 || V.mono ? fg : rgbCss(rgb);
+        ctx.fill(path, 'evenodd');
+      });
       f.colours.forEach((rgb, i) => {
         if (!gr.fills[i] && !gr.strokes[i]) return;
         const col = (rgb < 0 || V.mono) ? fg : rgbCss(rgb);
@@ -969,6 +1083,11 @@
     });
     // Text — screen space, culled, skipped when too small to read.
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    for (const p of V.pointMarks || []) {
+      const x = sx(p.f[0]), y = sy(p.f[1]), rgb = f.colours[p.k];
+      ctx.fillStyle = rgb < 0 || V.mono ? fg : rgbCss(rgb);
+      ctx.fillRect(x - 1.5, y - 1.5, 3, 3);
+    }
     for (const t of f.texts) {
       const hp = t.h * vw.s; if (hp < 3) continue;
       const px = sx(t.x), py = sy(t.y);
@@ -1045,9 +1164,21 @@
     const pts = V.pts.map(p => toScreen(p.x, p.y));
     ctx.lineWidth = 2; ctx.strokeStyle = '#f59e0b'; ctx.fillStyle = 'rgba(245,158,11,.18)';
     if (V.picked) {
-      const g = V.picked.f; ctx.beginPath();
-      for (let i = 0; i < g.length; i += 2) { const p = toScreen(g[i], g[i + 1]); i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y); }
-      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.save();
+      if (V.picked.cl) {
+        const r = V.flat.clips[V.picked.cl - 1].r;
+        const origin = toScreen(r[0], r[3]);
+        ctx.beginPath(); ctx.rect(origin.x, origin.y, (r[2] - r[0]) * V.s, (r[3] - r[1]) * V.s); ctx.clip();
+      }
+      ctx.beginPath();
+      for (const ring of [V.picked.f, ...(V.picked.holes || [])]) {
+        for (let i = 0; i < ring.length; i += 2) {
+          const p = toScreen(ring[i], ring[i + 1]);
+          i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y);
+        }
+        ctx.closePath();
+      }
+      ctx.fill('evenodd'); ctx.stroke(); ctx.restore();
     }
     if (pts.length) {
       ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y));
@@ -1104,7 +1235,7 @@
 
   /* ---------- markups: drawn / annotated / dimensioned on top of the drawing ---------- */
   const MARK_TOOLS = { m_line: ['line', 2], m_arrow: ['arrow', 2], m_rect: ['rect', 2], m_cloud: ['cloud', 2], m_circle: ['circle', 2], m_ellipse: ['ellipse', 2], m_arc: ['arc', 3], dim: ['dim', 2], diml: ['diml', 2], dima: ['dima', 3] };
-  const ALIAS = { dist1: 'dist', arclen: 'info' };
+  const ALIAS = { dist1: 'dist' };
   const two = ['Tap the first corner', 'Tap the opposite corner'];
   const PROMPTS = {
     m_line: ['Tap the start point', 'Tap the end point'], m_arrow: ['Tap where the arrow starts', 'Tap where it points'],
@@ -1113,6 +1244,7 @@
     m_free: ['Drag a finger to sketch'], m_text: ['Tap where the note goes'],
     m_ellipse: two, m_arc: ['Tap the start of the arc', 'Tap a point on the arc', 'Tap the end of the arc'],
     m_leader: ['Tap what the note points at', 'Tap where the note goes'], m_num: ['Tap to place the next number'],
+    arclen: ['Tap a circle or arc to measure its length'],
     diml: ['Tap the first point', 'Tap the second point'], dimd: ['Tap a circle or arc'], dimarc: ['Tap an arc or circle'],
     layoff: ['Tap an object to turn its layer off'], layiso: ['Tap an object to keep only its layer on'],
     dim: ['Tap the first point', 'Tap the second point'], dimr: ['Tap a circle or arc'],
@@ -1120,22 +1252,59 @@
     erase: ['Tap a markup to delete it'], move: ['Tap the markup to move', 'Tap its new position'],
     zoomwin: ['Drag a box around the area to zoom into']
   };
-  const marksKey = () => 'cce_cad_marks:' + V.fileName;
-  function saveMarks() { try { const s = JSON.stringify(V.marks); if (s.length < 400000) localStorage.setItem(marksKey(), s); } catch (e) {} }
-  function loadMarks() { try { const a = JSON.parse(localStorage.getItem(marksKey()) || '[]'); return Array.isArray(a) ? a.filter(m => m && Array.isArray(m.pts)) : []; } catch (e) { return []; } }
+  const prefKey = name => 'cce_cad_' + name + ':drawing:' + V.fileKey;
+  function readPref(name) {
+    try {
+      const key = prefKey(name), current = localStorage.getItem(key);
+      if (current !== null) return current;
+      const legacyKey = 'cce_cad_' + name + ':' + V.fileName;
+      const legacy = localStorage.getItem(legacyKey);
+      if (legacy !== null) {
+        localStorage.setItem(key, legacy);
+        localStorage.removeItem(legacyKey);
+      }
+      return legacy;
+    } catch (e) { return null; }
+  }
+  function saveMarks() {
+    try { localStorage.setItem(prefKey('marks'), JSON.stringify(V.marks)); }
+    catch (e) { toastMsg('Could not save markups on this device.'); }
+  }
+  function loadMarks() {
+    try {
+      const marks = JSON.parse(readPref('marks') || '[]');
+      return Array.isArray(marks) ? marks.filter(mark => Array.isArray(mark?.pts) && mark.pts.length &&
+        mark.pts.every(point => Number.isFinite(point?.x) && Number.isFinite(point?.y)) &&
+        (mark.t !== 'leader' || mark.pts.length >= 2)) : [];
+    } catch (e) { return []; }
+  }
+  async function drawingKey(name, bytes) {
+    if (global.crypto?.subtle) {
+      try {
+        const hash = new Uint8Array(await global.crypto.subtle.digest('SHA-256', bytes));
+        return JSON.stringify([name, Array.from(hash, b => b.toString(16).padStart(2, '0')).join('')]);
+      } catch (e) { /* Older WebViews can lack the native digest in a local page. */ }
+    }
+    let hash = 2166136261;
+    for (const byte of new Uint8Array(bytes)) hash = Math.imul(hash ^ byte, 16777619);
+    return JSON.stringify([name, bytes.byteLength, hash >>> 0]);
+  }
   function commit(fn) { V.undoS.push(JSON.stringify(V.marks)); if (V.undoS.length > 60) V.undoS.shift(); V.redoS = []; fn(); saveMarks(); requestDraw(); }
   function addMark(t, pts, extra) { commit(() => V.marks.push(Object.assign({ t, pts: pts.map(p => ({ x: p.x, y: p.y })), c: V.color, l: V.layout }, extra || {}))); }
   function topUndo() {
     if (V.pts.length) { undo(); return; }
     if (!V.undoS.length) { toastMsg('Nothing to undo'); return; }
+    clear();
     V.redoS.push(JSON.stringify(V.marks)); V.marks = JSON.parse(V.undoS.pop()); saveMarks(); requestDraw();
   }
   function topRedo() {
     if (!V.redoS.length) { toastMsg('Nothing to redo'); return; }
+    clear();
     V.undoS.push(JSON.stringify(V.marks)); V.marks = JSON.parse(V.redoS.pop()); saveMarks(); requestDraw();
   }
   function clearMarks() {
     if (!V.marks.some(m => (m.l | 0) === V.layout)) { toastMsg('No markups to delete'); return; }
+    clear();
     commit(() => { V.marks = V.marks.filter(m => (m.l | 0) !== V.layout); });
     toastMsg('Markups deleted — Undo brings them back');
   }
@@ -1166,15 +1335,19 @@
     if (f.length === 2) f.push(f[0], f[1]);
     return f;
   }
+  function markText(mark) {
+    return mark.t === 'dimarc' ? '⌒ ' + fmtLen(mark.arc, mark.measureScale) : String(mark.text || '');
+  }
   function hitMark(wx, wy, tol) {
     let best = -1, bd = tol;
     V.marks.forEach((m, n) => {
       if ((m.l | 0) !== V.layout) return;
-      if (m.text && (m.t === 'text' || m.t === 'leader' || m.t === 'num')) {
-        const a = m.pts[m.t === 'leader' ? 1 : 0], lines = String(m.text).split('\n');
-        const wpx = m.t === 'num' ? 22 : Math.max.apply(null, lines.map(l => l.length)) * 8.5 + 8, hpx = m.t === 'text' ? lines.length * 17 : 22;
+      if ((m.text || m.t === 'dimarc') && ['text', 'dimarc', 'leader', 'num'].includes(m.t)) {
+        const a = m.pts[m.t === 'leader' ? 1 : 0], lines = markText(m).split('\n');
+        const wpx = m.t === 'num' ? 22 : Math.max.apply(null, lines.map(l => l.length)) * 8.5 + 8;
+        const anchored = m.t === 'text' || m.t === 'dimarc', hpx = anchored ? lines.length * 17 : 22;
         const dx = (wx - a.x) * V.s, dy = (a.y - wy) * V.s;                 // screen offset from the anchor (y down)
-        const x0 = m.t === 'num' ? -11 : (m.t === 'leader' && m.pts[1].x < m.pts[0].x) ? -wpx : -4, y0 = m.t === 'text' ? -16 : -11;
+        const x0 = m.t === 'num' ? -11 : (m.t === 'leader' && m.pts[1].x < m.pts[0].x) ? -wpx : -4, y0 = anchored ? -16 : -11;
         if (dx >= x0 && dx <= x0 + wpx && dy >= y0 && dy <= y0 + hpx) { bd = 0; best = n; return; }
       }
       const g = markOutline(m);
@@ -1190,11 +1363,12 @@
   /* Centre of the circle through three spread-out points of a sampled circle / arc */
   function circum(f) {
     const n = f.length / 2; if (n < 3) return null;
-    const i = [0, Math.floor(n / 3), Math.floor(2 * n / 3)];
-    const ax = f[2 * i[0]], ay = f[2 * i[0] + 1], bx = f[2 * i[1]], by = f[2 * i[1] + 1], cx = f[2 * i[2]], cy = f[2 * i[2] + 1];
-    const d = 2 * (ax * (by - cy) + bx * (cy - ay) + cx * (ay - by)); if (Math.abs(d) < 1e-12) return null;
-    const a2 = ax * ax + ay * ay, b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
-    return { x: (a2 * (by - cy) + b2 * (cy - ay) + c2 * (ay - by)) / d, y: (a2 * (cx - bx) + b2 * (ax - cx) + c2 * (bx - ax)) / d };
+    const j = 2 * Math.floor(n / 3), k = 2 * Math.floor(2 * n / 3);
+    const bx = f[j] - f[0], by = f[j + 1] - f[1], cx = f[k] - f[0], cy = f[k + 1] - f[1];
+    const d = 2 * (bx * cy - by * cx);
+    const b2 = bx * bx + by * by, c2 = cx * cx + cy * cy;
+    if (Math.abs(d) <= Number.EPSILON * Math.max(b2, c2)) return null;
+    return { x: f[0] + (b2 * cy - c2 * by) / d, y: f[1] + (c2 * bx - b2 * cx) / d };
   }
   function drawMarks(ctx) {
     const label = (s, x, y, ang) => {
@@ -1206,7 +1380,7 @@
     const ku0 = KU;
     for (const m of V.marks) {
       if ((m.l | 0) !== V.layout || !m.pts.length) continue;
-      KU = kuAt(m.pts[0]);
+      KU = m.measureScale || clipScale(clipAt(m.pts[0]));
       const p = m.pts.map(q => toScreen(q.x, q.y)), a = p[0], b = p[1] || p[0];
       ctx.strokeStyle = ctx.fillStyle = m.c || '#facc15'; ctx.lineWidth = 2; ctx.lineJoin = 'round'; ctx.lineCap = 'round';
       const ang = Math.atan2(b.y - a.y, b.x - a.x);
@@ -1227,9 +1401,9 @@
           }
           ctx.stroke(); break;
         }
-        case 'text': {
+        case 'dimarc': case 'text': {
           ctx.font = '600 14px sans-serif'; ctx.textBaseline = 'alphabetic';
-          String(m.text || '').split('\n').forEach((s, i) => ctx.fillText(s, a.x, a.y + i * 17));
+          markText(m).split('\n').forEach((s, i) => ctx.fillText(s, a.x, a.y + i * 17));
           break;
         }
         case 'arrow': {
@@ -1328,6 +1502,7 @@
   function addText(cancel) {
     const b = document.getElementById('cadText'), i = document.getElementById('cadTextInput');
     const s = i ? i.value.trim() : '';
+    if (i) i.blur();
     if (b) b.style.display = 'none';
     if (!cancel && s && V.pend) addMark(V.pend.t, V.pend.pts, { text: s });
     V.pend = null; V.pts = []; V.snapMark = null; updateResult(); requestDraw();
@@ -1347,15 +1522,33 @@
   function setMono(on) { V.mono = !!on; requestDraw(); renderSub(); }
   function setLayout(i) {
     const L = V.model && V.model.layouts; if (!L || !L[i]) return;
-    V.layout = i; V.model.ents = L[i].ents; V.model.vps = L[i].vps || []; KU = 1; V.pts = []; V.closedArea = false;
+    V.layout = i; V.model.ents = L[i].ents; V.model.vps = L[i].vps || [];
+    setTool('pan');
     relayer(true); renderSub();
   }
   function saveImage() {
-    if (!V.canvas || !V.flat) return;
-    draw();
-    const data = V.canvas.toDataURL('image/png'), name = (V.fileName || 'drawing').replace(/\.[^.]+$/, '');
-    if (global.Android && typeof global.Android.saveImage === 'function') { toastMsg('Saving image…'); global.Android.saveImage(data.split(',')[1], name); }
-    else { const a = document.createElement('a'); a.href = data; a.download = name + '.png'; a.click(); }
+    const canvas = V.canvas;
+    if (!canvas || !V.flat || !canvas.width || !canvas.height) return;
+    draw(true);
+    const name = (V.fileName || 'drawing').replace(/\.[^.]+$/, '') || 'drawing';
+    if (typeof global.Android?.saveImage === 'function') {
+      try {
+        const base64 = canvas.toDataURL('image/png').split(',')[1];
+        if (!base64) throw new Error('Empty image');
+        toastMsg('Saving image…');
+        global.Android.saveImage(base64, name);
+      } catch (e) { toastMsg('Could not save the image.'); }
+      return;
+    }
+    canvas.toBlob(blob => {
+      if (!blob) { toastMsg('Could not save the image.'); return; }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = name + '.png';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }, 'image/png');
   }
 
   /* ---------- immersive viewer chrome (top bar, bottom categories, sub-tools) ---------- */
@@ -1374,14 +1567,15 @@
     { id: 'style', label: 'Visual style', ic: 'fa-eye', tools: [['!styleColor', '2D Colour', 'fa-palette'], ['!styleMono', 'Monochrome', 'fa-adjust'], ['!toggleBg', 'Background', 'fa-moon']] }
   ];
   const ACTIONS = {
-    clearMarks, layPrev, cyclePrec, layAllOn: () => { keepLayers(); allLayers(true); }, toggleLayers: () => toggleLayers(), toggleFind: () => toggleFind(), toggleBg: () => toggleBg(),
-    toggleMore: () => togglePanel('cadMore', 'cadLayers'),
+    clearMarks, layPrev, cyclePrec, layAllOn: () => allLayers(true), toggleLayers: () => toggleLayers(), toggleFind: () => toggleFind(), toggleBg: () => toggleBg(),
+    toggleMore: () => togglePanel('cadMore'),
     pickFile: () => { if (typeof global.pickDrawing === 'function') global.pickDrawing(); },
     toTakeoff: () => { if (typeof global.openDrawTakeoff === 'function') global.openDrawTakeoff(); },
     close: () => { cancelOpen(); if (typeof global.goBack === 'function') global.goBack(); },
     styleColor: () => setMono(false), styleMono: () => setMono(true),
-    save: saveImage, undo: topUndo, redo: topRedo, fit: () => fit(), zoomwin: () => setTool('zoomwin'), full: () => fullscreen()
+    save: saveImage, undo: topUndo, redo: topRedo, fit: () => fit(false), zoomwin: () => setTool('zoomwin'), full: () => fullscreen()
   };
+  const escapeText = text => String(text).replace(/[&<>]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
   const ico = c => '<i class="fas ' + c + '"></i>';
   function buildChrome() {
     const wrap = document.getElementById('dwCadWrap'), stage = V.canvas && V.canvas.parentElement;
@@ -1408,6 +1602,8 @@
       else if (b.dataset.lay) setLayout(+b.dataset.lay);
     });
     const u2 = document.getElementById('cadUnits2'); u2.value = V.unit; u2.addEventListener('change', () => setUnit(u2.value, true));
+    const units = document.getElementById('cadUnits');
+    if (units) units.replaceChildren(...UNIT_CHOICES.map(([unit]) => new Option(unit, unit, false, V.unit === unit)));
     document.getElementById('cadTextInput').addEventListener('keydown', e => { if (e.key === 'Enter') addText(false); });
   }
   function openCat(id) {
@@ -1421,7 +1617,7 @@
     if (!m) { sub.style.display = 'none'; return; }
     let h = '';
     if (m.id === 'color') h = COLORS.map(c => '<button type="button" class="cad-swatch' + (c === V.color ? ' on' : '') + '" data-col="' + c + '" style="background:' + c + '" aria-label="Colour ' + c + '"></button>').join('');
-    else if (m.id === 'layout') h = ((V.model && V.model.layouts) || []).map((l, i) => '<button type="button" data-lay="' + i + '"' + (i === V.layout ? ' class="on"' : '') + '>' + ico(i ? 'fa-th-large' : 'fa-vector-square') + '<span>' + l.name + '</span></button>').join('');
+    else if (m.id === 'layout') h = ((V.model && V.model.layouts) || []).map((l, i) => '<button type="button" data-lay="' + i + '"' + (i === V.layout ? ' class="on"' : '') + '>' + ico(i ? 'fa-th-large' : 'fa-vector-square') + '<span>' + escapeText(l.name) + '</span></button>').join('');
     else h = m.tools.map(t => t[0][0] === '!'
       ? '<button type="button" data-act="' + t[0].slice(1) + '"' + ((t[0] === '!styleMono' && V.mono) || (t[0] === '!styleColor' && !V.mono) ? ' class="on"' : '') + '>' + ico(t[2]) + '<span>' + t[1] + '</span></button>'
       : '<button type="button" data-mtool="' + t[0] + '"' + (t[0] === V.toolId ? ' class="on"' : '') + '>' + ico(t[2]) + '<span>' + t[1] + '</span></button>').join('');
@@ -1431,24 +1627,36 @@
   /* ---------- units & formatting ---------- */
   function fmtNum(v) {
     const a = Math.abs(v), d = V.prec !== null ? V.prec : a >= 1000 ? 1 : a >= 100 ? 2 : a >= 1 ? 3 : 4;
-    return Number(v.toFixed(d)).toLocaleString('en', { maximumFractionDigits: d });
+    return v.toLocaleString('en', { minimumFractionDigits: V.prec ?? 0, maximumFractionDigits: d });
   }
   function fmtDeg(a) { return Number(a.toFixed(2)) + '°'; }
-  // On a sheet, geometry inside a viewport is drawn scaled; KU converts sheet units back to real size.
+  // Sheet measurements use the scale of the selected geometry or point viewport.
   let KU = 1;
-  function kuAt(p) {
-    const cl = V.flat && V.flat.clips;
-    if (cl && p) for (let i = cl.length - 1; i >= 0; i--) { const r = cl[i].r; if (p.x >= r[0] && p.x <= r[2] && p.y >= r[1] && p.y <= r[3]) return 1 / cl[i].s; }
-    return 1;
+  const inRect = (r, x, y) => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3];
+  function clipAt(p) {
+    const clips = V.flat?.clips || [];
+    for (let i = clips.length - 1; i >= 0; i--) if (inRect(clips[i].r, p.x, p.y)) return i + 1;
+    return 0;
   }
-  function fmtLen(d) { return fmtNum(d * KU) + ' ' + V.unit; }
+  function clipScale(clip) { return clip ? 1 / V.flat.clips[clip - 1].s : 1; }
+  function modelPoint(p, clip) {
+    if (!clip) return p;
+    const [a, b, c, d, tx, ty] = V.flat.clips[clip - 1].transform;
+    const x = p.x - tx, y = p.y - ty, determinant = a * d - b * c;
+    return { x: (d * x - c * y) / determinant, y: (a * y - b * x) / determinant };
+  }
+  function fmtLen(d, scale = KU) { return fmtNum(d * scale) + ' ' + V.unit; }
   function lenText(d) { return fmtLen(d) + (V.unit !== 'm' ? '  (' + fmtNum(d * KU * V.toM) + ' m)' : ''); }
   function areaText(a) { a *= KU * KU; return fmtNum(a) + ' ' + V.unit + '²' + (V.unit !== 'm' ? '  (' + fmtNum(a * V.toM * V.toM) + ' m²)' : ''); }
   function setUnit(u, persist) {
     const c = UNIT_CHOICES.find(x => x[0] === u) || UNIT_CHOICES[0];
     V.unit = c[0]; V.toM = c[1];
     ['cadUnits', 'cadUnits2'].forEach(id => { const sel = document.getElementById(id); if (sel) sel.value = V.unit; });
-    if (persist) try { localStorage.setItem('cce_cad_units:' + V.fileName, V.unit); } catch (e) {}
+    if (persist) {
+      try { localStorage.setItem(prefKey('units'), V.unit); } catch (e) {}
+      const note = document.getElementById('cadUnitNote');
+      if (note) note.style.display = 'none';
+    }
     updateResult(); requestDraw();
   }
 
@@ -1477,9 +1685,26 @@
     const sp = findSnap(raw.x, raw.y, SNAP_PX / V.s);
     const w = sp || raw;
     V.snapMark = sp;
-    if (!V.pts.length || V.closedArea) KU = kuAt(w);
+    if (V.pend) return;
+    const restarts = (V.single && V.pts.length >= 2) || (V.tool === 'angle' && V.pts.length >= 3) || V.closedArea;
+    if (restarts) { V.pts = []; V.closedArea = false; }
+    const clip = clipAt(w);
+    const isMeasurement = ['dist', 'area', 'angle', 'dim', 'diml', 'dima'].includes(V.tool);
+    if (isMeasurement && V.pts.length && clip !== clipAt(V.pts[0])) {
+      V.snapMark = null;
+      toastMsg('Keep all points in the same viewport or on the same sheet.');
+      requestDraw();
+      return;
+    }
+    if (!V.pts.length) KU = clipScale(clip);
     const mt = MARK_TOOLS[V.tool];
-    if (mt) { V.pts.push({ x: w.x, y: w.y }); if (V.pts.length === mt[1]) { addMark(mt[0], V.pts); V.pts = []; V.snapMark = null; } }
+    if (mt) {
+      V.pts.push({ x: w.x, y: w.y });
+      if (V.pts.length === mt[1]) {
+        addMark(mt[0], V.pts, isMeasurement ? { measureScale: KU } : undefined);
+        V.pts = []; V.snapMark = null;
+      }
+    }
     else if (V.tool === 'm_pline') V.pts.push({ x: w.x, y: w.y });
     else if (V.tool === 'm_text') { V.pts = [{ x: w.x, y: w.y }]; V.pend = { t: 'text', pts: V.pts }; askText(); }
     else if (V.tool === 'm_leader') {
@@ -1487,13 +1712,21 @@
       V.pts.push({ x: w.x, y: w.y });
       if (V.pts.length === 2) { V.pend = { t: 'leader', pts: V.pts }; askText(); }
     }
-    else if (V.tool === 'm_num') { V.snapMark = null; addMark('num', [w], { text: String(V.marks.filter(m => m.t === 'num' && (m.l | 0) === V.layout).length + 1) }); }
-    else if (V.tool === 'dimd' || V.tool === 'dimarc') {
+    else if (V.tool === 'm_num') {
       V.snapMark = null;
-      const pr = pickPrim(raw.x, raw.y, SNAP_PX / V.s), c = pr && pr.r ? circum(pr.f) : null;
-      if (!c) toastMsg('Tap right on a circle or arc');
-      else if (V.tool === 'dimd') { const a = Math.atan2(raw.y - c.y, raw.x - c.x), dx = pr.r * Math.cos(a), dy = pr.r * Math.sin(a); addMark('dimd', [{ x: c.x - dx, y: c.y - dy }, { x: c.x + dx, y: c.y + dy }]); }
-      else addMark('text', [raw], { text: '⌒ ' + fmtLen(arcLen(pr)) });
+      const last = V.marks.reduce((n, m) => m.t === 'num' && (m.l | 0) === V.layout ? Math.max(n, Number(m.text) || 0) : n, 0);
+      addMark('num', [w], { text: String(last + 1) });
+    }
+    else if (['dimr', 'dimd', 'dimarc'].includes(V.tool)) {
+      V.snapMark = null;
+      const curve = pickPrim(raw.x, raw.y, SNAP_PX / V.s, true);
+      if (!curve) { toastMsg('Tap right on a circle or arc'); return; }
+      const c = curve.center, scale = clipScale(curve.cl);
+      const a = Math.atan2(raw.y - c.y, raw.x - c.x), dx = curve.r * Math.cos(a), dy = curve.r * Math.sin(a);
+      const edge = { x: c.x + dx, y: c.y + dy };
+      if (V.tool === 'dimr') addMark('dimr', [c, edge], { measureScale: scale });
+      else if (V.tool === 'dimd') addMark('dimd', [{ x: c.x - dx, y: c.y - dy }, edge], { measureScale: scale });
+      else addMark('dimarc', [raw], { arc: curve.arc, measureScale: scale });
     }
     else if (V.tool === 'layoff' || V.tool === 'layiso') {
       V.snapMark = null;
@@ -1505,12 +1738,6 @@
         relayer(); renderLayers();
         toastMsg(V.tool === 'layoff' ? 'Layer “' + pr.ly + '” turned off' : 'Only layer “' + pr.ly + '” is on');
       }
-    }
-    else if (V.tool === 'dimr') {
-      V.snapMark = null;
-      const pr = pickPrim(raw.x, raw.y, SNAP_PX / V.s), c = pr && pr.r ? circum(pr.f) : null;
-      if (c) { const a = Math.atan2(raw.y - c.y, raw.x - c.x); addMark('dimr', [c, { x: c.x + pr.r * Math.cos(a), y: c.y + pr.r * Math.sin(a) }]); }
-      else toastMsg('Tap right on a circle or arc');
     }
     else if (V.tool === 'erase') {
       V.snapMark = null;
@@ -1529,12 +1756,14 @@
       }
     }
     else if (V.tool === 'pick') { V.picked = pickShape(raw.x, raw.y); if (!V.picked) toastMsg('No closed shape there — try the Area tool to trace it'); }
-    else if (V.tool === 'dist') { if (V.single && V.pts.length >= 2) V.pts = []; V.pts.push({ x: w.x, y: w.y }); }
-    else if (V.tool === 'angle') { if (V.pts.length >= 3) V.pts = []; V.pts.push({ x: w.x, y: w.y }); }
+    else if (V.tool === 'dist' || V.tool === 'angle') V.pts.push({ x: w.x, y: w.y });
     else if (V.tool === 'coord') { V.pts = [{ x: w.x, y: w.y }]; }
-    else if (V.tool === 'info') { V.snapMark = null; V.info = pickPrim(raw.x, raw.y, SNAP_PX / V.s); if (!V.info) toastMsg('No object there — tap right on a line'); }
+    else if (V.tool === 'info' || V.tool === 'arclen') {
+      V.snapMark = null;
+      V.info = pickPrim(raw.x, raw.y, SNAP_PX / V.s, V.tool === 'arclen');
+      if (!V.info) toastMsg(V.tool === 'arclen' ? 'Tap right on a circle or arc' : 'No object there — tap right on a line');
+    }
     else if (V.tool === 'area') {
-      if (V.closedArea) { V.pts = []; V.closedArea = false; }
       if (V.pts.length >= 3) {
         const f = toScreen(V.pts[0].x, V.pts[0].y);
         if (Math.hypot(f.x - sx, f.y - sy) <= SNAP_PX) { V.closedArea = true; V.snapMark = null; updateResult(); requestDraw(); return; }
@@ -1544,10 +1773,15 @@
     updateResult(); requestDraw();
   }
   function measure() {
+    if (V.tool === 'pick' && V.picked) KU = clipScale(V.picked.cl);
+    else if (V.info) KU = clipScale(V.info.cl);
+    else if (V.pts.length) KU = clipScale(clipAt(V.pts[0]));
     if (V.tool === 'dist' && V.pts.length >= 2) {
       let tot = 0; for (let i = 1; i < V.pts.length; i++) tot += Math.hypot(V.pts[i].x - V.pts[i - 1].x, V.pts[i].y - V.pts[i - 1].y);
-      const a = V.pts[V.pts.length - 2], b = V.pts[V.pts.length - 1];
-      return { kind: 'dist', value: tot, last: Math.hypot(b.x - a.x, b.y - a.y), dx: b.x - a.x, dy: b.y - a.y, segs: V.pts.length - 1 };
+      const a = V.pts[V.pts.length - 2], b = V.pts[V.pts.length - 1], clip = clipAt(a);
+      const start = modelPoint(a, clip), end = modelPoint(b, clip);
+      return { kind: 'dist', value: tot, last: Math.hypot(b.x - a.x, b.y - a.y),
+        dx: end.x - start.x, dy: end.y - start.y, segs: V.pts.length - 1 };
     }
     if (V.tool === 'area' && V.pts.length >= 3 && V.closedArea) {
       const f = []; V.pts.forEach(p => f.push(p.x, p.y));
@@ -1560,10 +1794,15 @@
       return { kind: 'angle', value: d, title: 'Angle ' + fmtDeg(d), detail: 'Other side ' + fmtDeg(360 - d) + ' · tap again to measure another' };
     }
     if (V.tool === 'coord' && V.pts.length) {
-      const p = V.pts[0];
-      return { kind: 'coord', x: p.x, y: p.y, title: 'X ' + fmtNum(p.x) + '   Y ' + fmtNum(p.y), detail: 'Drawing units: ' + V.unit + (V.unit !== 'm' ? ' · X ' + fmtNum(p.x * V.toM) + ' m, Y ' + fmtNum(p.y * V.toM) + ' m' : '') };
+      const clip = clipAt(V.pts[0]), p = modelPoint(V.pts[0], clip);
+      return { kind: 'coord', x: p.x, y: p.y, title: 'X ' + fmtNum(p.x) + '   Y ' + fmtNum(p.y), detail: (clip ? 'Model units: ' : 'Drawing units: ') + V.unit + (V.unit !== 'm' ? ' · X ' + fmtNum(p.x * V.toM) + ' m, Y ' + fmtNum(p.y * V.toM) + ' m' : '') };
     }
     if (V.tool === 'info' && V.info) return describe(V.info);
+    if (V.tool === 'arclen' && V.info) {
+      const curve = V.info;
+      return { kind: 'arc', value: curve.arc * KU, title: (curve.ty === 'C' ? 'Circumference ' : 'Arc length ') + lenText(curve.arc),
+        detail: 'Radius ' + fmtLen(curve.r) + ' · ' + fmtDeg(curve.arc / curve.r * 180 / Math.PI) };
+    }
     if (V.tool === 'pick' && V.picked) return { kind: 'area', value: V.picked.area, perim: V.picked.perim, label: V.picked.label };
     return null;
   }
@@ -1575,7 +1814,7 @@
     let m = '', s = '';
     if (r && r.kind === 'dist') {
       m = (r.segs > 1 ? 'Total ' : 'Distance ') + lenText(r.value);
-      s = (r.segs > 1 ? 'Last segment ' + fmtLen(r.last) + ' · ' + r.segs + ' segments · ' : '') + 'ΔX ' + fmtLen(Math.abs(r.dx)) + ' · ΔY ' + fmtLen(Math.abs(r.dy));
+      s = (r.segs > 1 ? 'Last segment ' + fmtLen(r.last) + ' · ' + r.segs + ' segments · ' : '') + 'ΔX ' + fmtLen(Math.abs(r.dx), 1) + ' · ΔY ' + fmtLen(Math.abs(r.dy), 1);
     } else if (r && r.kind === 'area') {
       m = 'Area ' + areaText(r.value);
       s = (r.label ? r.label + ' · ' : '') + 'Perimeter ' + lenText(r.perim);
@@ -1609,12 +1848,16 @@
         if (aim) { V.aim = pos(e); const w = toWorld(V.aim.x, V.aim.y); V.snapMark = findSnap(w.x, w.y, SNAP_PX / V.s); requestDraw(); }
       }
       else if (V.pointers.size === 2) {
-        V.drag = null; V.aim = null;
-        const [a, b] = [...V.pointers.values()];
-        V.gesture = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+        V.drag = null; V.aim = null; V.snapMark = null;
+        startPinch();
+        requestDraw();
       }
       e.preventDefault();
     });
+    function startPinch() {
+      const [a, b] = V.pointers.values();
+      V.gesture = { type: 'pinch', d: Math.hypot(a.x - b.x, a.y - b.y), m: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+    }
     c.addEventListener('pointermove', e => {
       if (!V.pointers.has(e.pointerId)) return;
       const p = pos(e); V.pointers.set(e.pointerId, p);
@@ -1622,18 +1865,20 @@
       if (g.type === 'pinch' && V.pointers.size >= 2) {
         const [a, b] = [...V.pointers.values()];
         const d = Math.hypot(a.x - b.x, a.y - b.y), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        if (g.d > 0 && d > 0) zoomAt(m.x, m.y, d / g.d);
+        if (g.d > 0 && d > 0) zoomAt(g.m.x, g.m.y, d / g.d);
         V.cx -= (m.x - g.m.x) / V.s; V.cy += (m.y - g.m.y) / V.s;
         g.d = d; g.m = m; requestDraw();
       } else if (g.type === 'aim') {
         g.last = p; V.aim = p; const w = toWorld(p.x, p.y); V.snapMark = findSnap(w.x, w.y, SNAP_PX / V.s); requestDraw();
-      } else if (g.type === 'tap' || g.type === 'pan') {
+      } else {
         if (g.type === 'tap' && Math.hypot(p.x - g.start.x, p.y - g.start.y) > TAP_SLOP) {
-          if (V.flat && (V.tool === 'm_free' || V.tool === 'zoomwin')) { g.type = 'drag'; V.drag = { pts: [g.start] }; } else g.type = 'pan';
+          if (V.flat && (V.tool === 'm_free' || V.tool === 'zoomwin')) { g.type = 'drag'; V.drag = { pts: [g.start] }; }
+          else g.type = 'pan';
         }
         if (g.type === 'pan') { V.fitted = false; V.cx -= (p.x - g.last.x) / V.s; V.cy += (p.y - g.last.y) / V.s; requestDraw(); }
+        if (g.type === 'drag' && V.drag) { V.drag.pts.push(p); requestDraw(); }
         g.last = p;
-      } else if (g.type === 'drag' && V.drag) { V.drag.pts.push(p); requestDraw(); }
+      }
     });
     const up = e => {
       if (!V.pointers.has(e.pointerId)) return;
@@ -1644,12 +1889,19 @@
         if (V.tool === 'pan') { if (now - V.lastTap < 320) { fit(); V.lastTap = 0; } else V.lastTap = now; }
         else handleTap(g.start.x, g.start.y);
       }
-      if (g && g.type === 'aim') { V.aim = null; if (e.type === 'pointerup') handleTap(g.last.x, g.last.y); else V.snapMark = null; }
-      if (g && g.type === 'drag') { if (e.type === 'pointerup') finishDrag(); else V.drag = null; }
+      if (g && g.type === 'aim') {
+        V.aim = null;
+        if (e.type === 'pointerup') { const p = pos(e); handleTap(p.x, p.y); } else V.snapMark = null;
+      }
+      if (g && g.type === 'drag' && V.drag) {
+        if (e.type === 'pointerup') { V.drag.pts.push(pos(e)); finishDrag(); } else V.drag = null;
+      }
       if (V.pointers.size === 0) { V.gesture = null; requestDraw(); }
-      else if (g && g.type === 'pinch') { const p = [...V.pointers.values()][0]; V.gesture = { type: 'pan', start: p, last: p }; }
+      else if (V.pointers.size >= 2) startPinch();
+      else if (g && g.type === 'pinch') { const p = V.pointers.values().next().value; V.gesture = { type: 'pan', start: p, last: p }; }
     };
     c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
+    c.addEventListener('lostpointercapture', up);
     c.addEventListener('wheel', e => { e.preventDefault(); V.lastWheel = Date.now(); const p = pos(e); zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.0015)); requestDraw(); }, { passive: false });
   }
   function zoomAt(sx, sy, factor) {
@@ -1678,7 +1930,7 @@
   function setLoading(on, msg) {
     const el = document.getElementById('cadLoading'); if (!el) return;
     el.style.display = on ? '' : 'none';
-    const c = document.getElementById('cadLoadingCancel'); if (c) c.style.display = on && eng.job ? '' : 'none';
+    const c = document.getElementById('cadLoadingCancel'); if (c) c.style.display = on ? '' : 'none';
     if (!on) { clearInterval(load.timer); load.timer = 0; return; }
     if (msg) load.msg = msg;
     if (!load.timer) { load.t0 = Date.now(); load.timer = setInterval(paintLoading, 1000); }
@@ -1687,34 +1939,54 @@
   const STAGES = { engine: 'Starting the DWG engine…', read: 'Reading ', convert: 'Decoding objects in ', model: 'Building the drawing…' };
   async function open(buf, name, ext) {
     ext = String(ext || '').toLowerCase();
+    if (ext !== 'dwg' && ext !== 'dxf') throw new Error('Choose a DWG or DXF drawing.');
     const fname = name || ('drawing.' + ext);
     cancelOpen();
+    const request = openGeneration;
+    const check = () => { if (request !== openGeneration) throw openCancelled(); };
+    const onStage = stage => {
+      if (request === openGeneration) setLoading(true,
+        stage === 'read' || stage === 'convert' ? STAGES[stage] + fname + '…' : STAGES[stage]);
+    };
+    V.loading = true;
     setLoading(true, 'Reading ' + fname + '…');
-    await new Promise(r => setTimeout(r, 30));
-    const onStage = s => setLoading(true, s === 'read' || s === 'convert' ? STAGES[s] + fname + '…' : STAGES[s]);
-    let model;
     try {
+      await new Promise(resolve => setTimeout(resolve, 30));
+      check();
+      let model;
       if (ext === 'dxf') model = await parseDxf(buf);
       else {
         try { model = await parseDwgInWorker(buf, onStage); }
-        catch (e) {
-          if (!e || e.message !== 'noworker') throw e;
-          await new Promise(r => setTimeout(r, 30));          // no worker support: decode on this thread
+        catch (error) {
+          check();
+          if (error.message !== 'noworker') throw error;
+          await new Promise(resolve => setTimeout(resolve, 30));
+          check();
           model = await parseDwg(buf, onStage);
         }
       }
+      check();
+      setLoading(true, 'Drawing ' + fname + '…');
+      await new Promise(resolve => setTimeout(resolve, 30));
+      check();
+      const key = await drawingKey(fname, buf);
+      check();
+      return installDrawing(model, fname, ext, key);
+    } catch (error) {
+      check();
+      if (error.name === 'AbortError' || /binary DXF|No visible geometry/.test(error.message)) throw error;
+      if (/could not allocate|Cannot enlarge|out of memory|array buffer allocation|invalid array (buffer )?length|DataCloneError/i.test(error.message))
+        throw new Error('This drawing needs more memory than the phone could give the app. Close other apps and try again.');
+      console.warn('CAD open failed:', error.message);
+      throw new Error('Could not read “' + fname + '”. It may be corrupt, password-protected or saved by an unsupported AutoCAD version — try saving it as DWG 2018 or DXF.');
+    } finally {
+      if (request === openGeneration) {
+        V.loading = false;
+        setLoading(false);
+      }
     }
-    catch (e) {
-      setLoading(false);
-      const m = e && e.message === 'cancelled' ? 'Cancelled'
-        : e && /binary DXF/.test(e.message) ? e.message
-        : /could not allocate|Cannot enlarge|out of memory|Array buffer allocation|Invalid array (buffer )?length|DataCloneError/i.test(String(e && e.message)) ? 'This drawing needs more memory than the phone could give the app. Close other apps and try again.'
-        : 'Could not read “' + fname + '”. It may be corrupt, password-protected or saved by an unsupported AutoCAD version — try saving it as DWG 2018 or DXF.';
-      try { console.warn('CAD open failed:', e && e.message); } catch (x) {}
-      throw new Error(m);
-    }
-    setLoading(true, 'Drawing ' + fname + '…');
-    await new Promise(r => setTimeout(r, 30));
+  }
+  function installDrawing(model, fname, ext, key) {
     const layerOff = new Set(Object.keys(model.layers).filter(n => model.layers[n].hidden));
     let lay = model.active | 0, flat = null;
     if (lay && model.layouts[lay]) {                         // saved on a sheet: show the sheet
@@ -1723,25 +1995,27 @@
       if (!flat.count && !flat.texts.length) flat = null;
     }
     if (!flat) { lay = 0; model.ents = model.layouts[0].ents; model.vps = []; flat = flatten(model, { off: layerOff }); }
-    setLoading(false);
-    if (!flat.count && !flat.texts.length) throw new Error('No model-space geometry found in “' + fname + '”.');
-    V.flat = flat; V.fileName = fname; V.ext = ext; V.model = model; V.layerOff = layerOff;
-    V.finds = []; V.findIdx = -1; V.findMark = null;
+    if (!flat.count && !flat.texts.length) throw new Error('No visible geometry found in “' + fname + '”.');
+    V.flat = flat; V.fileName = fname; V.fileKey = key; V.ext = ext; V.model = model; V.layerOff = layerOff;
+    V.finds = []; V.findQuery = ''; V.findIdx = -1; V.findMark = null;
+    const search = document.getElementById('cadFindInput'); if (search) search.value = '';
+    findCount('');
     V.marks = loadMarks(); V.undoS = []; V.redoS = []; V.layout = lay; KU = 1; V.aim = null; V.cat = null; V.drag = null; V.pend = null; V.layerPrev = null;
     ['cadLayers', 'cadFind', 'cadMore', 'cadText', 'cadSub'].forEach(id => { const el = document.getElementById(id); if (el) el.style.display = 'none'; });
     const ob = flat.fit || [flat.minX, flat.minY, flat.maxX, flat.maxY];
     V.ox = isFinite(ob[0]) ? (ob[0] + ob[2]) / 2 : 0; V.oy = isFinite(ob[1]) ? (ob[1] + ob[3]) / 2 : 0;
     buildPaths();
     // Units: drawing header → remembered choice → mm
-    let saved = null; try { saved = localStorage.getItem('cce_cad_units:' + V.fileName); } catch (e) {}
+    const saved = readPref('units');
     const hu = INSUNITS[model.insunits];
     V.unitFromFile = !!hu;
-    setUnit(saved || (hu && UNIT_CHOICES.some(c => c[0] === hu[0]) ? hu[0] : 'mm'), false);
+    setUnit(UNIT_CHOICES.some(u => u[0] === saved) ? saved : hu ? hu[0] : 'mm', false);
     ensureCanvas();
-    V.W = 0; V.fitRect = null; setTool('pan'); renderSub();
+    V.W = 0; V.fitRect = null; V.pointers.clear(); V.gesture = null; V.lastTap = 0;
+    setTool('pan'); renderSub(); resize();
     showInfoLine();
     const unitNote = document.getElementById('cadUnitNote');
-    if (unitNote) unitNote.style.display = (!hu && !saved) ? '' : 'none';
+    if (unitNote) unitNote.style.display = (!hu && !UNIT_CHOICES.some(u => u[0] === saved)) ? '' : 'none';
     return { count: flat.count, texts: flat.texts.length, unitFromFile: V.unitFromFile, unit: V.unit };
   }
   function showInfoLine() {
@@ -1759,11 +2033,14 @@
     }
     buildPaths();
     if (refit) fit();
-    V.info = null; V.picked = null; V.snapMark = null; V.findMark = null; V.finds = []; V.findIdx = -1;
+    V.info = null; V.picked = null; V.snapMark = null;
+    refreshFind();
     showInfoLine(); updateResult(); requestDraw();
   }
-  function setLayer(name, on) { keepLayers(); if (on) V.layerOff.delete(name); else V.layerOff.add(name); relayer(); }
+  function setLayer(name, on) { if (!V.model || !hasOwn(V.model.layers, name)) return; keepLayers(); if (on) V.layerOff.delete(name); else V.layerOff.add(name); relayer(); }
   function allLayers(on) {
+    if (!V.model) return;
+    keepLayers();
     V.layerOff = new Set(on ? [] : Object.keys(V.model.layers));
     relayer(); renderLayers();
   }
@@ -1781,36 +2058,65 @@
       row.append(cb, sw, tx); box.appendChild(row);
     });
   }
-  function togglePanel(id, other) {
-    const el = document.getElementById(id); if (!el) return false;
-    const on = el.style.display === 'none';
-    el.style.display = on ? '' : 'none';
-    const o = document.getElementById(other); if (o && on) o.style.display = 'none';
-    return on;
+  const PANELS = ['cadLayers', 'cadFind', 'cadMore'];
+  function hidePanel(id) {
+    const panel = document.getElementById(id);
+    if (!panel || panel.style.display === 'none') return false;
+    panel.style.display = 'none';
+    if (id === 'cadFind') {
+      document.getElementById('cadFindInput')?.blur();
+      V.findMark = null;
+      requestDraw();
+    }
+    return true;
   }
-  function toggleLayers() { if (V.model && togglePanel('cadLayers', 'cadFind')) renderLayers(); }
+  function togglePanel(id) {
+    const panel = document.getElementById(id);
+    if (!panel || hidePanel(id)) return false;
+    PANELS.forEach(other => { if (other !== id) hidePanel(other); });
+    panel.style.display = '';
+    return true;
+  }
+  function toggleLayers() { if (V.model && togglePanel('cadLayers')) renderLayers(); }
 
   /* ---------- find text ---------- */
   function toggleFind() {
-    if (!V.flat) return;
-    if (togglePanel('cadFind', 'cadLayers')) { const i = document.getElementById('cadFindInput'); if (i) i.focus(); }
-    else { V.findMark = null; requestDraw(); }
+    if (!V.flat || !togglePanel('cadFind')) return;
+    document.getElementById('cadFindInput')?.focus();
+    if (V.findIdx >= 0) selectFind(V.findIdx, false);
+  }
+  function refreshFind() {
+    const q = V.findQuery;
+    const previous = V.finds[V.findIdx];
+    V.finds = q && V.flat ? V.flat.texts.filter(t => t.lines.join(' ').toLowerCase().includes(q)) : [];
+    const samePosition = previous ? V.finds.findIndex(t => t.x === previous.x && t.y === previous.y && t.cl === previous.cl) : -1;
+    V.findIdx = -1; V.findMark = null;
+    if (V.finds.length) selectFind(Math.max(0, samePosition), false);
+    else findCount(q ? 'No match' : '');
   }
   function find(q) {
-    q = String(q || '').trim().toLowerCase();
-    V.finds = q && V.flat ? V.flat.texts.filter(t => t.lines.join(' ').toLowerCase().indexOf(q) >= 0) : [];
-    V.findIdx = -1; V.findMark = null;
-    if (V.finds.length) findStep(1); else { findCount(q ? 'No match' : ''); requestDraw(); }
+    V.findQuery = String(q || '').trim().toLowerCase();
+    V.finds = []; V.findIdx = -1;
+    refreshFind();
+    if (V.finds.length) selectFind(0, true); else requestDraw();
     return V.finds.length;
   }
-  function findStep(d) {
+  function findStep(direction) {
     const n = V.finds.length; if (!n) return;
-    V.findIdx = ((V.findIdx + d) % n + n) % n;
-    const t = V.finds[V.findIdx];
-    if (t.h * V.s < 14 || t.h * V.s > 60) V.s = 18 / t.h;
-    V.fitted = false;
-    V.cx = t.x - V.ox; V.cy = t.y - V.oy; V.findMark = { x: t.x, y: t.y };
-    findCount((V.findIdx + 1) + ' / ' + n); requestDraw();
+    const from = V.findIdx < 0 ? (direction < 0 ? 0 : -1) : V.findIdx;
+    selectFind((from + direction + n) % n, true);
+  }
+  function selectFind(index, center) {
+    V.findIdx = index;
+    const t = V.finds[index];
+    if (center) {
+      if (t.h > 0 && (t.h * V.s < 14 || t.h * V.s > 60)) V.s = 18 / t.h;
+      V.fitted = false;
+      V.cx = t.x - V.ox;
+      V.cy = t.y - V.oy;
+    }
+    if (center || document.getElementById('cadFind')?.style.display !== 'none') V.findMark = { x: t.x, y: t.y };
+    findCount((index + 1) + ' / ' + V.finds.length); requestDraw();
   }
   function findCount(s) { const el = document.getElementById('cadFindCount'); if (el) el.textContent = s; }
 
@@ -1825,15 +2131,33 @@
   }
   const isFull = () => { const w = document.getElementById('dwCadWrap'); return !!(w && (w.classList.contains('cad-full') || w.classList.contains('cad-bare'))); };
 
-  function afterShown() { ensureCanvas(); V.W = 0; resize(); }
-  function snapshotJpeg() { try { draw(); return V.canvas ? V.canvas.toDataURL('image/jpeg', 0.85).split(',')[1] : null; } catch (e) { return null; } }
+  function back() {
+    if (V.loading) { cancelOpen(); return true; }
+    if (isFull()) { fullscreen(false); return true; }
+    if (V.pend) { addText(true); return true; }
+    if (PANELS.some(hidePanel)) return true;
+    if (V.tool !== 'pan') { setTool('pan'); return true; }
+    if (V.cat) { openCat(V.cat); return true; }
+    return false;
+  }
+
+  function afterShown() { ensureCanvas(); resize(); }
+  function snapshotJpeg() { try { draw(true); return V.canvas ? V.canvas.toDataURL('image/jpeg', 0.85).split(',')[1] : null; } catch (e) { return null; } }
   function copyResult() {
     const r = V.lastResult; if (!r) return;
     const s = r.kind === 'dist' ? lenText(r.value) : r.kind === 'area' ? areaText(r.value) + ', perimeter ' + lenText(r.perim) : r.title + (r.detail && r.kind !== 'angle' ? ' — ' + r.detail : '');
     const done = () => toastMsg('Copied: ' + s);
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(s).then(done, () => fallback());
     else fallback();
-    function fallback() { const t = document.createElement('textarea'); t.value = s; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); done(); } catch (e) {} t.remove(); }
+    function fallback() {
+      const input = document.createElement('textarea');
+      input.value = s; input.style.cssText = 'position:fixed;top:0;left:-9999px';
+      document.body.appendChild(input); input.select();
+      let copied = false;
+      try { copied = document.execCommand('copy'); } catch (e) {}
+      input.remove();
+      if (copied) done(); else toastMsg('Could not copy the measurement.');
+    }
   }
   function useAs(which) {
     const r = V.lastResult; if (!r || r.kind !== 'dist') return;
@@ -1850,7 +2174,7 @@
     else global.addLineItem((r.label || 'Measured area') + src, +(r.value * KU * KU * V.toM * V.toM).toFixed(3), 'm²', 'From CAD drawing — perimeter ' + lenText(r.perim));
   }
   function undo() { if (V.tool === 'area' && V.closedArea) V.closedArea = false; else V.pts.pop(); V.snapMark = null; V.moveSel = -1; updateResult(); requestDraw(); }
-  function clear() { V.pts = []; V.closedArea = false; V.picked = null; V.snapMark = null; V.info = null; V.moveSel = -1; updateResult(); requestDraw(); }
+  function clear() { if (V.pend) addText(true); V.pts = []; V.closedArea = false; V.picked = null; V.snapMark = null; V.info = null; V.moveSel = -1; updateResult(); requestDraw(); }
   function done() {
     if (V.tool === 'm_pline' && V.pts.length >= 2) { addMark('line', V.pts); V.pts = []; V.snapMark = null; updateResult(); return; } if (V.tool === 'area' && V.pts.length >= 3) { V.closedArea = true; updateResult(); requestDraw(); } }
   function toggleBg() { V.dark = !V.dark; requestDraw(); }
@@ -1867,7 +2191,7 @@
     return;
   }
   global.CAD = {
-    open, cancelOpen, afterShown, exitTool: () => { setTool('pan'); updateResult(); requestDraw(); }, fit, zoom, setTool, setUnit, undo, clear, done, toggleBg, copyResult, useAs, addToEstimate, snapshotJpeg,
+    open, cancelOpen, afterShown, back, exitTool: () => { setTool('pan'); updateResult(); requestDraw(); }, fit, zoom, setTool, setUnit, undo, clear, done, toggleBg, copyResult, useAs, addToEstimate, snapshotJpeg,
     topUndo, topRedo, clearMarks, layPrev, cyclePrec, addText, setColor, setMono, setLayout, saveImage, openCat,
     toggleLayers, setLayer, allLayers, toggleFind, find, findStep, fullscreen, isFull,
     unitChoices: UNIT_CHOICES, state: V, tap: handleTap, toScreen,

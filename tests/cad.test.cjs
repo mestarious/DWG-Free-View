@@ -324,6 +324,244 @@ function serve() {
     check('Measure is the first bottom-bar button', await page.evaluate(() => document.querySelector('#cadBar button').textContent.trim() === 'Measure'));
   }
 
+  console.log('Viewer lifecycle and controls');
+  const races = await page.evaluate(async () => {
+    const bytes = await (await fetch('/fixtures/sample.dxf')).arrayBuffer();
+    const superseded = cadOpenArrayBuffer(bytes, 'superseded.dxf', 'dxf');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    const latest = cadOpenArrayBuffer(bytes, 'latest.dxf', 'dxf');
+    const [old, current] = await Promise.all([superseded, latest]);
+    const previous = CAD.state.fileName;
+    const toCancel = cadOpenArrayBuffer(bytes, 'cancelled.dxf', 'dxf');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    document.querySelector('#cadLoadingCancel').click();
+    const cancelled = await toCancel;
+    const toClose = cadOpenArrayBuffer(bytes, 'closed.dxf', 'dxf');
+    await new Promise(resolve => setTimeout(resolve, 5));
+    document.querySelector('.cad-x').click();
+    const closed = await toClose;
+    return { old, count: current?.count, previous, cancelled, closed,
+      rendered: CAD.state.fileName, resumed: dwState.fileName, showing: viewerOpen(), busy: CAD.state.loading };
+  });
+  check('newest drawing wins when two opens overlap', races.old === null && races.count === 4 && races.previous === 'latest.dxf', JSON.stringify(races));
+  check('Cancel and Close preserve the last successful drawing and clear the loading overlay',
+    races.cancelled === null && races.closed === null && !races.busy && !races.showing && races.rendered === 'latest.dxf' && races.resumed === 'latest.dxf');
+  await page.locator('#homeResume').click();
+  await page.waitForFunction(() => CAD.state.W > 0);
+  const view = await page.evaluate(() => {
+    CAD.zoom(1.8);
+    return { s: CAD.state.s, ox: CAD.state.ox, oy: CAD.state.oy, cx: CAD.state.cx, cy: CAD.state.cy };
+  });
+  await page.evaluate(() => { goBack(); openCadViewer(); });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  check('Continue viewing preserves zoom and position',
+    await page.evaluate(view => Object.keys(view).every(key => CAD.state[key] === view[key]), view));
+
+  const controls = await page.evaluate(() => {
+    const P = (x, y) => { const point = CAD.toScreen(x, y); CAD.tap(point.x, point.y); };
+    const V = CAD.state;
+    CAD.fit();
+    V.s *= 3;
+    V.cx = 16000 - V.ox;
+    V.cy = 1000 - V.oy;
+    CAD.setTool('arclen');
+    P(17000, 1000);
+    const arc = V.lastResult;
+    CAD.setTool('dimr'); P(17000, 1000);
+    CAD.setTool('dimd'); P(17000, 1000);
+    CAD.setTool('dimarc'); P(17000, 1000);
+    CAD.setTool('dima'); P(14000, 3000); P(15000, 3000); P(15000, 4000);
+    const dims = V.marks.slice(-4).map(m => m.t);
+    const arcValue = V.marks.find(m => m.t === 'dimarc')?.arc;
+    const radius = V.marks.find(m => m.t === 'dimr');
+    const radiusValue = Math.hypot(radius.pts[0].x - radius.pts[1].x, radius.pts[0].y - radius.pts[1].y);
+    CAD.setTool('m_pline'); P(14500, 2000); P(15000, 2600); P(15500, 3000); CAD.done();
+    const poly = V.marks.at(-1).t === 'line' && V.marks.at(-1).pts.length === 3;
+    for (const tool of ['m_arrow', 'm_rect', 'm_circle', 'm_cloud']) {
+      CAD.setTool(tool); P(14300, 2300); P(15300, 3100);
+    }
+    const markups = V.marks.slice(-4).map(m => m.t);
+    CAD.setTool('m_text'); P(14500, 2400);
+    const pending = !!V.pend; handleNativeBack();
+    const backedOut = !V.pend && document.querySelector('#cadText').style.display === 'none';
+    CAD.setTool('m_num'); P(14900, 2200); P(15200, 2400); P(15600, 2500);
+    const first = V.marks.find(m => m.t === 'num').pts[0];
+    CAD.setTool('erase'); P(first.x, first.y);
+    CAD.setTool('m_num'); P(15800, 2700);
+    const numbers = V.marks.filter(m => m.t === 'num').map(m => m.text);
+    const beforeDelete = V.marks.length;
+    CAD.clearMarks();
+    const deleted = V.marks.length === 0;
+    CAD.topUndo();
+    const restored = V.marks.length === beforeDelete;
+    CAD.topRedo();
+    const redone = V.marks.length === 0;
+    return { arc, dims, arcValue, radiusValue, poly, markups, pending, backedOut, numbers, deleted, restored, redone };
+  });
+  check('Arc Length measures the circle circumference directly', controls.arc?.kind === 'arc' && near(controls.arc.value, 2 * Math.PI * 1000, 1e-7));
+  check('radius, diameter, arc-length and angular dimensions create the right marks',
+    controls.dims.join(',') === 'dimr,dimd,dimarc,dima' && near(controls.arcValue, 2 * Math.PI * 1000, 1e-7) && near(controls.radiusValue, 1000, 1e-7));
+  check('polyline Done, arrow, rectangle, circle and revision cloud create marks',
+    controls.poly && controls.markups.join(',') === 'arrow,rect,circle,cloud');
+  check('Back dismisses a pending note, and numbering stays unique after erase',
+    controls.pending && controls.backedOut && controls.numbers.join(',') === '2,3,4', JSON.stringify(controls.numbers));
+  check('Delete all, Undo and Redo work on the current layout', controls.deleted && controls.restored && controls.redone);
+
+  const panels = await page.evaluate(() => {
+    CAD.setTool('pan');
+    CAD.toggleFind();
+    document.querySelector('#cadFindInput').value = 'slab';
+    const match = CAD.find('slab');
+    CAD.toggleLayers();
+    const highlightCleared = !CAD.state.findMark;
+    CAD.allLayers(false);
+    const noMatch = document.querySelector('#cadFindCount').textContent === 'No match';
+    CAD.layPrev();
+    const restored = document.querySelector('#cadFindCount').textContent === '1 / 1';
+    CAD.toggleFind();
+    const restoredHighlight = !!CAD.state.findMark;
+    handleNativeBack();
+    const closed = document.querySelector('#cadFind').style.display === 'none' && !CAD.state.findMark && viewerOpen();
+    return { match, highlightCleared, noMatch, restored, restoredHighlight, closed };
+  });
+  check('Find, layer visibility, Layer Previous and Back keep results in sync',
+    panels.match === 1 && panels.highlightCleared && panels.noMatch && panels.restored && panels.restoredHighlight && panels.closed, JSON.stringify(panels));
+
+  const drafts = await page.evaluate(async () => {
+    const text = await (await fetch('/fixtures/sample.dxf')).text();
+    const enc = new TextEncoder(), name = 'same-name.dxf';
+    localStorage.setItem('cce_cad_marks:' + name, JSON.stringify([{ t: 'text', text: 'Original file note', pts: [{ x: 0, y: 0 }], l: 0 }]));
+    localStorage.setItem('cce_cad_units:' + name, 'cm');
+    await cadOpenArrayBuffer(enc.encode(text).buffer, name, 'dxf');
+    const first = { marks: CAD.state.marks.length, units: CAD.state.unit };
+    await cadOpenArrayBuffer(enc.encode(text.replace('SLAB S1', 'REVISED S2')).buffer, name, 'dxf');
+    const second = { marks: CAD.state.marks.length, units: CAD.state.unit };
+    await cadOpenArrayBuffer(enc.encode(text).buffer, name, 'dxf');
+    const reopen = { marks: CAD.state.marks.length, units: CAD.state.unit };
+    const declared = await cadOpenArrayBuffer(enc.encode(text.replace('$INSUNITS\n70\n4', '$INSUNITS\n70\n14')).buffer, 'decimeters.dxf', 'dxf');
+    const units = document.querySelector('#cadUnits2').value;
+    return { first, second, reopen, declared, units };
+  });
+  check('legacy markups and unit choices migrate and reopen, without leaking to a different drawing of the same name',
+    drafts.first.marks === 1 && drafts.first.units === 'cm' && drafts.second.marks === 0 && drafts.second.units === 'mm'
+    && drafts.reopen.marks === 1 && drafts.reopen.units === 'cm', JSON.stringify(drafts));
+  check('the units control can display a decimeter drawing without changing its scale',
+    drafts.declared?.unitFromFile && drafts.units === 'dm', JSON.stringify(drafts.declared));
+
+  const exportInfo = await page.evaluate(() => {
+    let saved;
+    window.Android = { saveImage(body, name) { saved = { name, magic: atob(body).slice(1, 4) }; } };
+    CAD.saveImage();
+    delete window.Android;
+    return saved;
+  });
+  check('native export hands Android a PNG and the drawing basename', exportInfo?.magic === 'PNG' && exportInfo.name === 'decimeters');
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.locator('#cadTop [data-act=save]').click()
+  ]);
+  const png = fs.readFileSync(await download.path());
+  const imageSize = await page.evaluate(() => [CAD.state.canvas.width, CAD.state.canvas.height]);
+  check('Save image downloads a PNG at the current canvas resolution',
+    download.suggestedFilename() === 'decimeters.png' && png.subarray(1, 4).toString() === 'PNG'
+    && png.readUInt32BE(16) === imageSize[0] && png.readUInt32BE(20) === imageSize[1]);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  await page.evaluate(() => CAD.setTool('dist1'));
+  await tapWorld(10000, 0); const distance = await tapWorld(15000, 0);
+  await page.locator('#cadCopy').click();
+  check('Copy writes the formatted measurement to the clipboard', distance?.kind === 'dist'
+    && /dm/.test(await page.evaluate(() => navigator.clipboard.readText())));
+
+
+  const stage = await page.locator('#cadCanvas').boundingBox();
+  const x = stage.x + stage.width / 2, y = stage.y + stage.height / 2;
+  await page.evaluate(() => CAD.setTool('m_free'));
+  await page.mouse.move(x - 25, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 25, y + 20);
+  await page.mouse.up();
+  check('Sketch records a short drag with one pointer move',
+    await page.evaluate(() => CAD.state.marks.at(-1)?.t === 'line' && CAD.state.marks.at(-1).pts.length === 2));
+  const initialScale = await page.evaluate(() => { CAD.setTool('zoomwin'); return CAD.state.s; });
+  await page.mouse.move(x - 45, y - 45);
+  await page.mouse.down();
+  await page.mouse.move(x + 45, y + 45);
+  await page.mouse.up();
+  check('Zoom window completes even with one pointer move',
+    await page.evaluate(scale => CAD.state.s > scale * 2 && CAD.state.tool === 'pan', initialScale));
+  const beforePan = await page.evaluate(() => CAD.state.cx);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 30, y, { steps: 2 });
+  await page.mouse.up();
+  check('Pan moves the drawing without changing the active tool',
+    await page.evaluate(cx => CAD.state.cx < cx && CAD.state.tool === 'pan', beforePan));
+  await page.locator('#cadTop [data-act=fit]').click();
+  check('Zoom extents returns the full drawing to the viewport',
+    await page.evaluate(scale => CAD.state.fitted && CAD.state.s < scale * 1.05, initialScale));
+
+  console.log('Sheet measurements and geometry');
+  const sheet = await page.evaluate(() => {
+    const P = (x, y) => { const point = CAD.toScreen(x, y); CAD.tap(point.x, point.y); return CAD.state.lastResult; };
+    const L = (x1, y1, x2, y2) => ({ t: 'L', layer: '0', aci: 7, a: { x: x1, y: y1 }, b: { x: x2, y: y2 } });
+    const model = [L(0, 0, 10000, 0), { t: 'C', layer: '0', aci: 7, c: { x: 4500, y: 2000 }, r: 600 }];
+    const vp = { layer: '0', aci: 7, c: { x: 200, y: 150 }, w: 200, h: 100, vc: { x: 5000, y: 0 }, tg: { x: 0, y: 0 }, vh: 10000, tw: 0, ok: true, frozen: [] };
+    const paper = [L(180, 166, 220, 166)];
+    CAD.state.model = { layers: { 0: { aci: 7 } }, blocks: {}, ms: model,
+      layouts: [{ name: 'Model', ents: model }, { name: 'Plan <west> & notes', ents: paper, vps: [vp] }] };
+    CAD.setLayout(1);
+    CAD.openCat('layout');
+    const label = document.querySelector('[data-lay="1"] span');
+    const literal = label.textContent === 'Plan <west> & notes' && !label.firstElementChild;
+    CAD.openCat('layout');
+    CAD.setUnit('mm', false);
+    CAD.setTool('dist');
+    P(150, 150); const measured = P(250, 150);
+    P(80, 100); const sameRegion = CAD.state.pts.length === 2;
+    const message = document.querySelector('#cadResMain').textContent;
+    CAD.setTool('coord'); const coord = P(250, 150);
+    CAD.setTool('info'); const sheetLine = P(200, 166);
+    CAD.setTool('pick'); const circle = P(195, 170), areaLabel = document.querySelector('#cadResMain').textContent;
+    vp.tw = Math.PI / 2;
+    vp.vc = { x: 0, y: 5000 };
+    CAD.setLayout(1);
+    CAD.setTool('info'); const rotated = P(200, 140);
+    return { measured, sameRegion, message, coord, sheetLine, circle, areaLabel, rotated, literal };
+  });
+  check('sheet measurements use viewport scale and reject points across coordinate spaces',
+    sheet.measured?.kind === 'dist' && sheet.sameRegion && /10,000 mm/.test(sheet.message), JSON.stringify(sheet));
+  check('viewport point IDs use model coordinates while paper entities keep paper units',
+    near(sheet.coord?.x, 10000, 1e-8) && near(sheet.coord?.y, 0, 1e-8) && /Length 40 mm/.test(sheet.sheetLine?.detail || ''), JSON.stringify(sheet));
+  check('sheet layout names render as text and picked viewport areas use the squared scale',
+    sheet.literal && sheet.circle?.kind === 'area' && /1,130,973\.4 mm²/.test(sheet.areaLabel), sheet.areaLabel);
+  check('Entity reports a rotated viewport line in its model axes',
+    /Angle 0°/.test(sheet.rotated?.detail || '') && /ΔX 10,000 mm · ΔY 0 mm/.test(sheet.rotated.detail), sheet.rotated?.detail);
+  const geometry = await page.evaluate(() => {
+    const loop = coords => ({ v: coords.map(([x, y]) => ({ x, y, b: 0 })) });
+    const hatch = { t: 'H', layer: '0', aci: 7, solid: true,
+      loops: [loop([[0, 0], [10, 0], [10, 10], [0, 10]]), loop([[4, 4], [6, 4], [6, 6], [4, 6]])] };
+    const point = { t: 'O', layer: '0', aci: 7, p: { x: 12, y: 9 } };
+    const ents = [hatch, point];
+    CAD.state.model = { layers: { 0: { aci: 7 } }, blocks: {}, ms: ents, layouts: [{ name: 'Model', ents }] };
+    CAD.setLayout(0);
+    CAD.setTool('pick');
+    const pick = (x, y) => { const p = CAD.toScreen(x, y); CAD.tap(p.x, p.y); return CAD.state.lastResult; };
+    const ring = pick(2, 2), hole = pick(5, 5);
+    CAD.setTool('info'); const marker = pick(12, 9);
+    CAD.snapshotJpeg(); // Draw synchronously before sampling the fill.
+    const canvas = CAD.state.canvas, ctx = canvas.getContext('2d'), dpr = CAD.state.dpr;
+    const pixel = (x, y) => { const p = CAD.toScreen(x, y); return ctx.getImageData(Math.round(p.x*dpr), Math.round(p.y*dpr), 1, 1).data[0]; };
+    const ink = pixel(2, 2), empty = pixel(5, 5);
+    const o = 1000000000;
+    const area = CAD._t.flatAreaPerim([o, o, o+100, o, o+100, o+100, o, o+100], true);
+    return { ring, hole, marker, ink, empty, area };
+  });
+  check('solid hatch holes render empty and are excluded from area picks',
+    near(geometry.ring?.value, 96, 1e-9) && near(geometry.ring?.perim, 48, 1e-9)
+    && geometry.hole === null && geometry.ink > 200 && geometry.empty < 10, JSON.stringify(geometry));
+  check('point entities are visible and identifiable, and traced area remains stable far from the origin',
+    geometry.marker?.title.startsWith('Point') && geometry.area.area === 10000, JSON.stringify(geometry));
+
   check('no page errors', errors.length === 0, errors.join(' | '));
   await browser.close(); srv.close();
   if (fails.length) { console.log('\nCAD TESTS FAILED: ' + fails.join(', ')); process.exit(1); }

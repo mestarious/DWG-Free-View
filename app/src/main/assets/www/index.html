@@ -412,7 +412,7 @@ input[type=number]{-moz-appearance:textfield}
   position:fixed;bottom:20px;left:50%;transform:translateX(-50%) translateY(80px);
   background:var(--surface3);border:1px solid var(--border2);
   color:var(--text);padding:11px 20px;border-radius:50px;
-  font-size:13px;font-weight:500;white-space:nowrap;
+  font-size:13px;font-weight:500;overflow-wrap:anywhere;pointer-events:none;
   box-shadow:var(--shadow);z-index:999;transition:all .3s ease;
   display:flex;align-items:center;gap:8px;opacity:0;max-width:90vw;
 }
@@ -726,7 +726,7 @@ body{padding-bottom:0}
   <div id="dwCadWrap" class="dw-viewer-wrap cad-solo" style="display:none">
     <div class="dw-toolbar">
       <button class="ra-btn" type="button" onclick="pickDrawing()"><i class="fas fa-folder-open"></i> Change</button>
-      <button class="ra-btn" type="button" onclick="CAD.fit()" aria-label="Fit drawing"><i class="fas fa-compress-arrows-alt"></i> Fit</button>
+      <button class="ra-btn" type="button" onclick="CAD.fit(false)" aria-label="Fit drawing"><i class="fas fa-compress-arrows-alt"></i> Fit</button>
       <button class="ra-btn" type="button" onclick="CAD.zoom(1/1.6)" aria-label="Zoom out"><i class="fas fa-search-minus"></i></button>
       <button class="ra-btn" type="button" onclick="CAD.zoom(1.6)" aria-label="Zoom in"><i class="fas fa-search-plus"></i></button>
       <button class="ra-btn" type="button" onclick="CAD.toggleBg()" aria-label="Toggle background"><i class="fas fa-moon"></i></button>
@@ -775,7 +775,14 @@ body{padding-bottom:0}
 
 <script>
 /* ===== DWG FREE VIEW ===== */
-function toast(msg){const t=document.getElementById('toast');const m=document.getElementById('toastMsg');m.textContent=msg;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2500);}
+let toastTimer;
+function toast(msg) {
+  const note = document.getElementById('toast');
+  document.getElementById('toastMsg').textContent = msg;
+  note.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => note.classList.remove('show'), 2500);
+}
 
 const dwState = { mode: '', fileName: '' };
 const _optionalScripts = {};
@@ -809,11 +816,15 @@ function openCadViewer() {
   if (pdfOpen()) PDFT.close();
   viewerWrap().style.display = '';
   syncWorkspace();
-  ensureCadViewer().then(() => requestAnimationFrame(() => CAD.afterShown()))
+  ensureCadViewer().then(() => requestAnimationFrame(() => { if (viewerOpen()) CAD.afterShown(); }))
     .catch(() => toast('CAD viewer could not load'));
 }
-function closeCadViewer() {
-  if (window.CAD && CAD.isFull()) CAD.fullscreen(false);
+function closeCadViewer(invalidate = true) {
+  if (invalidate) fileOpenRequest++;
+  if (window.CAD) {
+    if (CAD.state?.loading) CAD.cancelOpen();
+    if (CAD.isFull()) CAD.fullscreen(false);
+  }
   viewerWrap().style.display = 'none';
   syncWorkspace();
   updateHome();
@@ -822,6 +833,11 @@ function closeCadViewer() {
 function goBack() { closeCadViewer(); }
 
 let fileOpenRequest = 0;
+
+function beginFileOpen() {
+  if (window.CAD?.state?.loading) CAD.cancelOpen();
+  return ++fileOpenRequest;
+}
 
 function pickDrawing() { pickWorkspaceFile(true); }
 function pickWorkspaceFile(drawingsOnly = false) {
@@ -842,12 +858,12 @@ function pickWorkspaceFile(drawingsOnly = false) {
       return;
     }
     if (file.size > 40 * 1024 * 1024) { onDrawingError('This file is larger than 40 MB.'); return; }
-    const request = ++fileOpenRequest;
+    const request = beginFileOpen();
     try {
       const bytes = await file.arrayBuffer();
       if (request !== fileOpenRequest) return;
       if (pdf) await openPickedPdf(bytes, ext === 'pdf' ? file.name : file.name + '.pdf', request);
-      else await cadOpenArrayBuffer(bytes, file.name, ext);
+      else await cadOpenArrayBuffer(bytes, file.name, ext, request);
     } catch (e) {
       if (request === fileOpenRequest) onDrawingError('Could not read that file.');
     }
@@ -860,15 +876,15 @@ function onDrawingError(msg) {
   else toast(msg || 'Could not open that file.');
 }
 
-function openPdfTools() {
+function openPdfTools(invalidate = true) {
   if (!window.PDFT?.open) { toast('PDF Tools could not load.'); return; }
   dismissSplash();
-  closeCadViewer();
+  closeCadViewer(invalidate);
   return PDFT.open('home');
 }
 
 async function openPickedPdf(bytes, name, request) {
-  await openPdfTools();
+  await openPdfTools(false);
   if (!pdfOpen() || request !== fileOpenRequest) return;
   const file = await PDFT.FS.write(name, new Uint8Array(bytes));
   if (pdfOpen() && request === fileOpenRequest) await PDFT.openFile(file);
@@ -877,14 +893,14 @@ async function openPickedPdf(bytes, name, request) {
 /* Android caches the picked file and serves it over the WebView's virtual origin. */
 async function openNativeFile(token, fileName, ext) {
   dismissSplash();
-  const request = ++fileOpenRequest;
+  const request = beginFileOpen();
   try {
     const response = await fetch('https://appassets.cce/picked/' + encodeURIComponent(token));
     if (!response.ok) throw new Error('HTTP ' + response.status);
     const bytes = await response.arrayBuffer();
     if (request !== fileOpenRequest) return;
     if (ext === 'pdf') await openPickedPdf(bytes, fileName, request);
-    else await cadOpenArrayBuffer(bytes, fileName, ext);
+    else await cadOpenArrayBuffer(bytes, fileName, ext, request);
   } catch (e) {
     if (request === fileOpenRequest) onDrawingError('Could not open that ' + (ext === 'pdf' ? 'PDF.' : 'drawing.'));
   }
@@ -893,21 +909,26 @@ async function openNativeFile(token, fileName, ext) {
 function onCadFileReady(token, fileName, ext) { return openNativeFile(token, fileName, ext); }
 function onPdfFileReady(token, fileName) { return openNativeFile(token, fileName, 'pdf'); }
 
-async function cadOpenArrayBuffer(buf, fileName, ext) {
+async function cadOpenArrayBuffer(buf, fileName, ext, request = beginFileOpen()) {
   try { await ensureCadViewer(); }
-  catch (e) { toast('CAD viewer could not load'); return null; }
-  const prev = { mode: dwState.mode, fileName: dwState.fileName };
-  dwState.mode = 'cad'; dwState.fileName = fileName || '';
+  catch (e) {
+    if (request === fileOpenRequest) toast('CAD viewer could not load');
+    return null;
+  }
+  if (request !== fileOpenRequest) return null;
   openCadViewer();
   try {
-    const r = await CAD.open(buf, fileName, ext);
-    CAD.afterShown(); updateHome();
-    toast('Drawing opened — pick Measure, Draw or Layer below' + (r.unitFromFile ? '' : ' (set the units in ⋯)'));
-    return r;
-  } catch (e) {
-    Object.assign(dwState, prev);
-    if (!prev.mode) closeCadViewer(); else updateHome();
-    toast(e && e.message ? e.message : 'Could not open that drawing.');
+    const result = await CAD.open(buf, fileName, ext);
+    if (request !== fileOpenRequest) return null;
+    dwState.mode = 'cad';
+    dwState.fileName = CAD.state.fileName || fileName;
+    updateHome();
+    toast('Drawing opened — pick Measure, Draw or Layer below' + (result.unitFromFile ? '' : ' (set the units in ⋯)'));
+    return result;
+  } catch (error) {
+    if (request !== fileOpenRequest) return null;
+    if (!dwState.mode) closeCadViewer(false);
+    if (error.name !== 'AbortError') toast(error.message || 'Could not open that drawing.');
     return null;
   }
 }
@@ -920,11 +941,7 @@ function handleNativeBack() {
     if (splash && !splash.classList.contains('hidden')) { dismissSplash(); return; }
     if (pdfOpen()) { PDFT.back(); return; }
     if (viewerOpen()) {
-      if (window.CAD) {
-        if (CAD.isFull()) { CAD.fullscreen(false); return; }
-        if (CAD.state.tool && CAD.state.tool !== 'pan') { CAD.exitTool(); return; }
-        if (CAD.state.cat) { CAD.openCat(CAD.state.cat); return; }
-      }
+      if (window.CAD?.back()) return;
       closeCadViewer(); return;
     }
     if (Date.now() - _exitArmed < 2000) {

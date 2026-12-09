@@ -148,7 +148,7 @@ function ok(cond, name, extra) { if (cond) { passed++; console.log('  ok   ' + n
     await P.FS.write('Repair Works.docx', O.makeDocx([{ text: 'Pending Site Repair Works', size: 20, bold: true }, { text: 'Block A needs plaster repair.', size: 11 }]));
     await P.refresh();
   });
-  ok(await page.locator('#ptList .pt-item').count() === 3, 'three documents listed');
+  ok(await page.locator('#ptList .pt-item').count() === 5, 'the two imports and three test documents are listed');
   await page.click('.pt-bar [data-act=filter]'); await page.click('.pt-menu-item:has-text("Word only")');
   ok(await page.locator('#ptList .pt-item').count() === 1, 'Word filter');
   await page.click('.pt-bar [data-act=filter]'); await page.click('.pt-menu-item:has-text("All documents")');
