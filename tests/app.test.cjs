@@ -45,8 +45,7 @@ const INDEX = path.resolve(__dirname, '..', 'app/src/main/assets/www/index.html'
 
   console.log('Home screen');
   check('page title', (await page.title()) === 'DWG Free View');
-  check('workspace offers a shared picker', /Open a file/.test(await page.textContent('.home-open')));
-  check('workspace also offers each tool directly', (await page.locator('.home-card strong').allTextContents()).join('|') === 'DWG / DXF Viewer|PDF Tools');
+  check('workspace offers each tool directly', (await page.locator('.home-card strong').allTextContents()).join('|') === 'DWG / DXF Viewer|PDF Tools');
   check('viewer hidden until a drawing is opened', await page.evaluate(() => !viewerOpen()));
   check('no calculator screens left', await page.evaluate(() =>
     !document.querySelector('.view, #v-dash, .calc-card, #dropPanel') && typeof window.CALCS === 'undefined'));

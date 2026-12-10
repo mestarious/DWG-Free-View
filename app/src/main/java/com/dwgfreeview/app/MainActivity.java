@@ -131,8 +131,36 @@ public class MainActivity extends Activity {
             try {
                 Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
-                // CAD files may be labelled application/octet-stream or have no MIME type.
-                intent.setType("*/*");
+                if (requestCode == REQ_PICK_DRAWING) {
+                    intent.setType("*/*");
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                        "application/acad", "application/x-acad",
+                        "application/autocad_dwg", "application/x-autocad",
+                        "application/dwg", "application/x-dwg",
+                        "application/dxf", "application/x-dxf",
+                        "image/vnd.dwg", "image/x-dwg",
+                        "image/vnd.dxf", "image/x-dxf",
+                        "drawing/x-dwg", "drawing/dwg",
+                        "application/octet-stream"
+                    });
+                } else {
+                    intent.setType("*/*");
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                        "application/acad", "application/x-acad",
+                        "application/autocad_dwg", "application/x-autocad",
+                        "application/dwg", "application/x-dwg",
+                        "application/dxf", "application/x-dxf",
+                        "image/vnd.dwg", "image/x-dwg",
+                        "image/vnd.dxf", "image/x-dxf",
+                        "drawing/x-dwg", "drawing/dwg",
+                        "application/octet-stream",
+                        "application/pdf"
+                    });
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,
+                        android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI);
+                }
                 startActivityForResult(intent, requestCode);
             } catch (Exception e) {
                 evaluatePage("onDrawingError('No file picker app is available on this device.');");
