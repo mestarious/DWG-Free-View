@@ -924,6 +924,7 @@ async function cadOpenArrayBuffer(buf, fileName, ext, request = beginFileOpen())
 let _exitArmed = 0;
 function handleNativeBack() {
   try {
+    if (window.__rgBack && window.__rgBack()) return;
     const splash = document.getElementById('splashOverlay');
     if (splash && !splash.classList.contains('hidden')) { dismissSplash(); return; }
     if (pdfOpen()) { PDFT.back(); return; }
@@ -950,6 +951,136 @@ requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(dismissSplash
 setTimeout(dismissSplash, 2000);
 /* Warm the viewer (and its LibreDWG engine) up while the user is on the home screen. */
 setTimeout(() => { ensureCadViewer().catch(() => {}); }, 1200);
+</script>
+
+<style>
+/* ===== REVIEW GATE ===== */
+.rg-backdrop{position:fixed;inset:0;z-index:9999;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.68)}
+.rg-backdrop[hidden]{display:none}
+.rg-sheet{width:100%;max-width:480px;box-sizing:border-box;background:linear-gradient(180deg,#152339,#101b2c);border-top:1px solid rgba(255,190,97,.4);border-radius:24px 24px 0 0;padding:22px 20px calc(22px + env(safe-area-inset-bottom,0px));text-align:center;animation:rg-up .22s ease}
+@keyframes rg-up{from{transform:translateY(100%)}to{transform:translateY(0)}}
+.rg-emoji{font-size:40px;line-height:1}
+.rg-title{font-size:19px;font-weight:800;color:#f3f7ff;margin:10px 0 0}
+.rg-pitch{font-size:13px;color:#a5b7ce;line-height:1.6;margin:8px 0 0}
+.rg-q{font-size:14px;font-weight:700;color:#e9f2ff;margin:14px 0 0}
+.rg-sub{font-size:12px;color:#a5b7ce;margin:4px 0 0}
+.rg-stars{display:flex;justify-content:center;gap:8px;margin-top:10px}
+.rg-star{width:48px;height:48px;border:0;background:none;font-size:36px;line-height:1;color:rgba(233,242,255,.22);cursor:pointer;transition:transform .12s,color .12s}
+.rg-star.on{color:#ffbe61;transform:scale(1.1)}
+.rg-hint{font-size:12px;color:#6d82a0;margin:8px 0 0}
+#rgFeedback textarea{width:100%;box-sizing:border-box;margin-top:10px;padding:12px;border:1px solid #273852;border-radius:14px;background:#0d1929;color:#e9f2ff;font:inherit;font-size:14px;resize:none}
+.rg-send{width:100%;margin-top:12px;padding:14px;border:0;border-radius:11px;background:#ffbe61;color:#241705;font:inherit;font-size:14px;font-weight:800;cursor:pointer}
+.rg-later{width:100%;margin-top:14px;border:0;background:none;color:#8aa0bd;font:inherit;font-size:13px;font-weight:700;cursor:pointer}
+</style>
+
+<div class="rg-backdrop" id="rgBackdrop" hidden>
+  <div class="rg-sheet" id="rgSheet" role="dialog" aria-modal="true" aria-labelledby="rgTitle" tabindex="-1">
+    <div class="rg-emoji" aria-hidden="true">📐</div>
+    <h2 class="rg-title" id="rgTitle">Enjoying DWG Free View?</h2>
+    <p class="rg-pitch">DWG Free View is free, with no ads, and works fully offline. We don't ask for money — a quick review is the only way to support us, and it helps more engineers and drafters find a simple way to open their drawings.</p>
+    <div id="rgRate">
+      <p class="rg-q">How would you rate DWG Free View?</p>
+      <div class="rg-stars" id="rgStars" role="group" aria-label="Rating">
+        <button type="button" class="rg-star" data-v="1" aria-label="1 star">★</button>
+        <button type="button" class="rg-star" data-v="2" aria-label="2 stars">★</button>
+        <button type="button" class="rg-star" data-v="3" aria-label="3 stars">★</button>
+        <button type="button" class="rg-star" data-v="4" aria-label="4 stars">★</button>
+        <button type="button" class="rg-star" data-v="5" aria-label="5 stars">★</button>
+      </div>
+      <p class="rg-hint">Tap a star. It takes less than a minute.</p>
+    </div>
+    <div id="rgFeedback" hidden>
+      <p class="rg-q">What can we do better?</p>
+      <p class="rg-sub">A real person reads every message.</p>
+      <textarea id="rgText" rows="4" placeholder="Tell us what went wrong, or what you wish DWG Free View had…"></textarea>
+      <button type="button" class="rg-send" id="rgSend">✉️ Send feedback</button>
+    </div>
+    <button type="button" class="rg-later" id="rgLater">Later</button>
+  </div>
+</div>
+
+<script>
+/* ===== REVIEW GATE: shows a rating sheet; 5★ → Play review, 1-4★ → feedback email ===== */
+(function(){
+  const KEY='review_prompt', BG_OPEN_MS=30*60*1000, DELAY_MS=2500, PKG='com.dwgfreeview.app';
+  let hiddenAt=0, showTimer=0, open=false, selected=0;
+
+  function load(){
+    let s;
+    try{ s=JSON.parse(localStorage.getItem(KEY)); }catch(e){}
+    if(!s||typeof s!=='object') s={};
+    s.opens=s.opens|0; s.done=!!s.done; s.nextAt=(s.nextAt|0)||2;
+    s.nextAt=Math.min(s.nextAt, Math.max(2, s.opens+1));  // clamp an older, larger nextAt
+    return s;
+  }
+  const save=s=>{ try{ localStorage.setItem(KEY, JSON.stringify(s)); }catch(e){} };
+
+  function blocked(){
+    const sp=document.getElementById('splashOverlay');
+    if(sp && !sp.classList.contains('hidden')) return true;
+    if(typeof pdfOpen==='function' && pdfOpen()) return true;
+    if(typeof viewerOpen==='function' && viewerOpen()) return true;
+    return false;
+  }
+  function countOpen(){
+    const s=load(); if(s.done) return;
+    s.opens++; save(s); schedule();
+  }
+  function schedule(){
+    clearTimeout(showTimer);
+    const s=load();
+    if(s.done || s.opens < s.nextAt) return;
+    // If blocked when the timer fires, skip: nextAt is unchanged, so it retries next open.
+    showTimer=setTimeout(()=>{ if(!blocked()) showSheet(); }, DELAY_MS);
+  }
+  function setStars(n){
+    selected=n;
+    document.querySelectorAll('.rg-star').forEach(b=>b.classList.toggle('on', (+b.dataset.v)<=n));
+  }
+  function showSheet(){
+    open=true; setStars(0);
+    document.getElementById('rgRate').hidden=false;
+    document.getElementById('rgFeedback').hidden=true;
+    document.getElementById('rgText').value='';
+    document.getElementById('rgBackdrop').hidden=false;
+    document.getElementById('rgSheet').focus();
+  }
+  function hideSheet(){ open=false; selected=0; document.getElementById('rgBackdrop').hidden=true; }
+  function defer(){ const s=load(); if(!s.done){ s.nextAt=s.opens+1; save(s); } hideSheet(); }
+
+  function fiveStars(){
+    const s=load(); s.done=true; save(s); hideSheet();
+    if(window.Android && Android.requestReview) Android.requestReview();
+    else window.open('https://play.google.com/store/apps/details?id='+PKG,'_blank');
+  }
+  function sendFeedback(){
+    const rating=selected||1, msg=document.getElementById('rgText').value.trim();
+    defer();  // 1-4 stars never counts as reviewed
+    if(window.Android && Android.sendFeedback){ Android.sendFeedback(rating, msg); return; }
+    const subj=encodeURIComponent('DWG Free View feedback ('+rating+(rating===1?' star)':' stars)'));
+    const body=encodeURIComponent((msg||'(no message)')+'\n\n---\nRating: '+rating+'/5');
+    window.location.href='mailto:supportdecipline360@gmail.com?subject='+subj+'&body='+body;
+  }
+
+  document.querySelectorAll('.rg-star').forEach(b=>b.addEventListener('click',()=>{
+    const v=+b.dataset.v; setStars(v);
+    setTimeout(()=>{ v>=5 ? fiveStars() : (document.getElementById('rgRate').hidden=true, document.getElementById('rgFeedback').hidden=false, document.getElementById('rgText').focus()); }, 350);
+  }));
+  document.getElementById('rgSend').addEventListener('click', sendFeedback);
+  document.getElementById('rgLater').addEventListener('click', defer);
+  document.getElementById('rgBackdrop').addEventListener('click', e=>{ if(e.target.id==='rgBackdrop') defer(); });
+
+  // Back button: close the gate without exiting the app.
+  window.__rgBack=()=>{ if(open){ defer(); return true; } return false; };
+
+  document.addEventListener('visibilitychange',()=>{
+    if(document.hidden){ hiddenAt=Date.now(); clearTimeout(showTimer); if(open) hideSheet(); }
+    else { if(hiddenAt && Date.now()-hiddenAt>=BG_OPEN_MS) countOpen(); hiddenAt=0; }
+  });
+
+  // One cold-start open per launch (this IIFE runs once per page load).
+  countOpen();
+})();
 </script>
 </body>
 </html>

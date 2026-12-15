@@ -70,5 +70,6 @@ android {
 }
 
 dependencies {
-    // No third-party deps — fully self-contained WebView app
+    // Google Play In-App Review (Review Gate, 5-star path)
+    implementation 'com.google.android.play:review:2.0.2'
 }

@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     private static final String HOME_URL = "file:///android_asset/www/index.html";
     private static final String ASSET_HOST = "appassets.cce";
     private static final long MAX_FILE_BYTES = 40L * 1024 * 1024;
+    private static final String SUPPORT_EMAIL = "supportdecipline360@gmail.com";
 
     private final AtomicInteger openRequest = new AtomicInteger();
     private volatile PickedFile pickedFile;
@@ -86,6 +87,70 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void pickFile() { showWorkspacePicker(REQ_PICK_FILE); }
+
+        /** Review Gate — 5 stars: Play in-app review, falling back to the store listing. */
+        @JavascriptInterface
+        public void requestReview() {
+            runOnUiThread(() -> {
+                try {
+                    com.google.android.play.core.review.ReviewManager manager =
+                        com.google.android.play.core.review.ReviewManagerFactory.create(MainActivity.this);
+                    manager.requestReviewFlow().addOnCompleteListener(task -> {
+                        if (!task.isSuccessful()) { openPlayStore(); return; }
+                        long start = System.currentTimeMillis();
+                        manager.launchReviewFlow(MainActivity.this, task.getResult())
+                            .addOnCompleteListener(flow -> {
+                                // Play never reports if the card showed; a <1.5s return means it declined (quota).
+                                if (System.currentTimeMillis() - start < 1500) openPlayStore();
+                            });
+                    });
+                } catch (Exception e) {
+                    openPlayStore();
+                }
+            });
+        }
+
+        /** Review Gate — 1-4 stars: open the email app with the rating and device details filled in. */
+        @JavascriptInterface
+        public void sendFeedback(final int rating, final String message) {
+            runOnUiThread(() -> {
+                String version;
+                try { version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; }
+                catch (Exception e) { version = "?"; }
+                String body = (message == null || message.trim().isEmpty() ? "(no message)" : message)
+                    + "\n\n---\nRating: " + rating + "/5"
+                    + "\nApp version: " + version
+                    + "\nPhone: " + Build.MODEL + ", Android " + Build.VERSION.RELEASE;
+                String subject = getString(R.string.app_name) + " feedback (" + rating
+                    + (rating == 1 ? " star)" : " stars)");
+                try {
+                    Intent i = new Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"));
+                    i.putExtra(Intent.EXTRA_EMAIL, new String[]{ SUPPORT_EMAIL });
+                    i.putExtra(Intent.EXTRA_SUBJECT, subject);
+                    i.putExtra(Intent.EXTRA_TEXT, body);
+                    i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(i);
+                } catch (Exception ignored) {}  // fail silently if no email app
+            });
+        }
+    }
+
+    private void openPlayStore() {
+        runOnUiThread(() -> {
+            String pkg = getPackageName();
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + pkg));
+                i.setPackage("com.android.vending");  // force Google Play, not an OEM store (Infinix/Tecno)
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            } catch (Exception e) {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://play.google.com/store/apps/details?id=" + pkg))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (Exception ignored) {}
+            }
+        });
     }
 
     private String saveCadImage(byte[] bytes, String filename) throws java.io.IOException {
