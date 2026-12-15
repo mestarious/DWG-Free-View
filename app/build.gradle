@@ -14,7 +14,7 @@ android {
         // bundle is unique and strictly increasing (Play Console requires this).
         // Falls back to 4 for local builds without VERSION_CODE set.
         versionCode (System.getenv("VERSION_CODE") ? System.getenv("VERSION_CODE").toInteger() : 1)
-        versionName "1.0.1"
+        versionName "1.2"
         resConfigs "en"
 
         // Multidex not needed — app is tiny

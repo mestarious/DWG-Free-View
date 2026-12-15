@@ -50,12 +50,20 @@ function ok(cond, name, extra) { if (cond) { passed++; console.log('  ok   ' + n
   await page.goto(origin + '/index.html');
   await page.waitForFunction(() => window.PDFT && PDFT.manage && window.dismissSplash, null, { timeout: 15000 });
   await page.evaluate(() => dismissSplash());
+  // The home screen's "Open a file" button was removed (dec72a5); the shared picker it
+  // called still exists, so give it a test-only button (a real click = user activation).
+  await page.evaluate(() => {
+    const b = document.createElement('button');
+    b.id = 'testSharedPicker'; b.textContent = 'Shared picker'; b.onclick = () => pickWorkspaceFile();
+    b.style.cssText = 'position:fixed;top:0;left:0;z-index:2147483647';
+    document.body.appendChild(b);
+  });
 
   console.log('Workspace hand-off');
   const pdf = Buffer.from(await page.evaluate(async () => Array.from(await PDFT.ops.textToPdf('Site plan', {}))));
   const [picker] = await Promise.all([
     page.waitForEvent('filechooser'),
-    page.getByRole('button', { name: 'Open a file' }).click()
+    page.click('#testSharedPicker')
   ]);
   await picker.setFiles({ name: 'site-plan.PDF', mimeType: 'application/pdf', buffer: pdf });
   await page.waitForFunction(() => PDFT.viewer.file?.name === 'site-plan.PDF');
@@ -72,12 +80,13 @@ function ok(cond, name, extra) { if (cond) { passed++; console.log('  ok   ' + n
 
   const [drawingPicker] = await Promise.all([
     page.waitForEvent('filechooser'),
-    page.getByRole('button', { name: 'Open a file' }).click()
+    page.click('#testSharedPicker')
   ]);
   await drawingPicker.setFiles(path.resolve(__dirname, 'fixtures/sample.dxf'));
   await page.waitForFunction(() => viewerOpen() && dwState.fileName === 'sample.dxf');
   ok(await page.evaluate(() => !PDFT.isOpen()), 'the same picker routes DXF to the CAD viewer');
   await page.evaluate(() => closeCadViewer());
+  await page.evaluate(() => document.getElementById('testSharedPicker').remove());
 
   await page.getByRole('button', { name: /PDF Tools/ }).click();
   ok(await page.evaluate(() => PDFT.isOpen() && !viewerOpen()), 'the home card opens the PDF workspace');
