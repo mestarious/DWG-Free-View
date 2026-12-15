@@ -357,10 +357,27 @@ public class MainActivity extends Activity {
         return null;
     }
 
+    private static boolean cacheSwept;
+
+    /** Temp copies of picked files and unfinished PDF saves are normally deleted when done,
+        but are left behind if Android kills the app first. On the first start of a new
+        process no screen can still be using one, so delete them then. */
+    private void sweepTempFiles() {
+        if (cacheSwept) return;
+        cacheSwept = true;
+        File[] files = getCacheDir().listFiles();
+        if (files == null) return;
+        for (File f : files) {
+            String n = f.getName();
+            if (f.isFile() && (n.startsWith("picked_") || n.startsWith("docw_"))) f.delete();
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        sweepTempFiles();
         requestWindowFeature(Window.FEATURE_NO_TITLE);
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);

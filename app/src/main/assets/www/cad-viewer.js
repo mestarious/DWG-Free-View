@@ -792,23 +792,23 @@
     stage('model');
     return normaliseLibreDwg(db);
   }
-  /* Decode the DWG in a background worker so a big drawing never freezes the screen,
+  /* Decode the DWG or DXF in a background worker so a big drawing never freezes the screen,
      can be cancelled, and gets a clean heap that is released when the worker ends.
-     The worker is this same file plus the engine bundle, built as a Blob so it also
+     The worker is this same file plus the engine and DXF parser bundles, built as a Blob so it also
      works from the app's file:// page. */
   async function workerUrl() {
     if (!eng.workerUrl) {
-      eng.workerUrl = Promise.all([fetchAsset('vendor/libredwg/libredwg.bundle.js'), fetchAsset('cad-viewer.js')])
-        .then(([a, b]) => URL.createObjectURL(new Blob(['var window=self;\n', a, '\n', b], { type: 'text/javascript' })))
+      eng.workerUrl = Promise.all([fetchAsset('vendor/libredwg/libredwg.bundle.js'), fetchAsset('vendor/dxf-parser/dxf-parser.js'), fetchAsset('cad-viewer.js')])
+        .then(([a, x, b]) => URL.createObjectURL(new Blob(['var window=self;\n', a, '\n', x, '\n', b], { type: 'text/javascript' })))
         .catch(err => { eng.workerUrl = null; throw err; });
     }
     return eng.workerUrl;
   }
-  async function parseDwgInWorker(buf, onStage) {
+  async function parseInWorker(buf, onStage, kind) {
     const job = eng.job = { cancel: null, cancelled: false };
-    onStage('engine');
+    if (kind === 'dwg') onStage('engine');
     try {
-      const [url, mod] = await Promise.all([workerUrl(), wasmModule()]);
+      const [url, mod] = await Promise.all([workerUrl(), kind === 'dwg' ? wasmModule() : null]);
       if (job.cancelled) throw openCancelled();
       return await new Promise((res, rej) => {
         let w, settled = false;
@@ -824,7 +824,7 @@
         };
         w.onerror = ev => { ev.preventDefault(); end(rej, new Error('noworker')); };
         const copy = buf.slice(0);
-        try { w.postMessage({ mod, buf: copy }, [copy]); } catch (e) { end(rej, new Error('noworker')); }
+        try { w.postMessage({ kind, mod, buf: copy }, [copy]); } catch (e) { end(rej, new Error('noworker')); }
       });
     } finally {
       if (eng.job === job) eng.job = null;
@@ -1954,16 +1954,13 @@
       await new Promise(resolve => setTimeout(resolve, 30));
       check();
       let model;
-      if (ext === 'dxf') model = await parseDxf(buf);
-      else {
-        try { model = await parseDwgInWorker(buf, onStage); }
-        catch (error) {
-          check();
-          if (error.message !== 'noworker') throw error;
-          await new Promise(resolve => setTimeout(resolve, 30));
-          check();
-          model = await parseDwg(buf, onStage);
-        }
+      try { model = await parseInWorker(buf, onStage, ext); }
+      catch (error) {
+        check();
+        if (error.message !== 'noworker') throw error;
+        await new Promise(resolve => setTimeout(resolve, 30));
+        check();
+        model = ext === 'dxf' ? await parseDxf(buf) : await parseDwg(buf, onStage);
       }
       check();
       setLoading(true, 'Drawing ' + fname + '…');
@@ -2184,6 +2181,7 @@
     global.onmessage = async ev => {
       const d = ev.data || {};
       try {
+        if (d.kind === 'dxf') { global.postMessage({ model: await parseDxf(d.buf) }); return; }
         eng.wasmModule = d.mod;
         global.postMessage({ model: await parseDwg(d.buf, s => global.postMessage({ stage: s })) });
       } catch (e) { global.postMessage({ error: String((e && e.message) || e) }); }

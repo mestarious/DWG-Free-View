@@ -151,6 +151,7 @@
     for (let i = 1; ; i++) { const n = b + ' (' + i + ')' + (e ? '.' + e : ''); if (!names.has(n)) return n; }
   };
 
+  const BIN_DAYS = P.BIN_DAYS = 30;
   const FS = P.FS = {
     native: NATIVE,
     cache: [],
@@ -158,6 +159,7 @@
     perm() { return NATIVE ? A.docPerm() : 'all'; },
     requestPerm() { return NATIVE ? nativeAsync(id => A.docRequestPerm(id)) : Promise.resolve('all'); },
     async list() {
+      await FS.emptyOldBin();
       if (NATIVE) {
         const arr = parse(await nativeAsync(id => A.docList(id))) || [];
         FS.cache = arr.map(rec);
@@ -176,6 +178,20 @@
       }
       const f = mem.get(file.id); if (!f) throw new Error('File not found.');
       return f.bytes;
+    },
+    /** A listed file with these exact bytes, saved as `name` or a "name (n)" copy, so reopening
+        the same shared PDF does not save another copy each time. */
+    async findCopy(name, bytes) {
+      const want = P.safeName(name), base = P.baseName(want), ext = want.slice(base.length);
+      const named = n => n === want || (n.startsWith(base + ' (') && n.endsWith(')' + ext) && /^\d+$/.test(n.slice(base.length + 2, n.length - ext.length - 1)));
+      for (const f of FS.cache) {
+        if (f.size !== bytes.length || !named(f.name)) continue;
+        try {
+          const have = await FS.read(f);
+          if (have.length === bytes.length && have.every((b, i) => b === bytes[i])) return f;
+        } catch (e) {}
+      }
+      return null;
     },
     /** Save bytes. opts.over = existing file to replace; otherwise a new, uniquely named file. */
     async write(name, bytes, opts) {
@@ -247,6 +263,10 @@
       const m = P.meta();
       if (NATIVE) A.docDelete(t.tpath); else trashMem.delete(t.tpath);
       m.trash = m.trash.filter(x => x !== t); P.saveMeta();
+    },
+    /** Files stay in the recycle bin for BIN_DAYS, then are deleted for good. */
+    async emptyOldBin(now = Date.now()) {
+      for (const t of P.meta().trash.filter(t => t.ts > 0 && now - t.ts >= BIN_DAYS * 864e5)) { try { await FS.purge(t); } catch (e) {} }
     },
     share(files) {
       if (!files.length) return;

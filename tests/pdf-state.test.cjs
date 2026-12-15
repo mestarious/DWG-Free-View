@@ -501,6 +501,26 @@ async function run(sources, report) {
     await h.V.close(true);
     check(Object.keys(h.V.lineCache).length === 0, 'closed viewer retained text from its old PDF');
   });
+  await test('reopening the same shared PDF reuses its saved copy', async () => {
+    const { P } = coreHarness(sources.core), FS = P.FS;
+    const saved = await FS.write('report.pdf', new Uint8Array([1, 2, 3]));
+    const second = await FS.write('report.pdf', new Uint8Array([4, 5, 6]));
+    check(second.name === 'report (1).pdf', 'fixture did not make a numbered copy');
+    check((await FS.findCopy('report.pdf', new Uint8Array([1, 2, 3]))).id === saved.id, 'same bytes were not matched');
+    check((await FS.findCopy('report.pdf', new Uint8Array([4, 5, 6]))).id === second.id, 'numbered copy was not matched');
+    check(await FS.findCopy('report.pdf', new Uint8Array([1, 2, 4])) === null, 'different bytes were matched');
+    check(await FS.findCopy('other.pdf', new Uint8Array([1, 2, 3])) === null, 'a different name was matched');
+  });
+  await test('the recycle bin deletes files older than 30 days', async () => {
+    const { P } = coreHarness(sources.core), FS = P.FS;
+    const old = await FS.write('old.pdf', new Uint8Array([1])), fresh = await FS.write('fresh.pdf', new Uint8Array([2]));
+    await FS.trash(old); await FS.trash(fresh);
+    const day = 864e5, now = Date.now();
+    P.meta().trash.find(t => t.name === 'old.pdf').ts = now - 31 * day;
+    P.meta().trash.find(t => t.name === 'fresh.pdf').ts = now - 29 * day;
+    await FS.list();
+    check(P.meta().trash.map(t => t.name).join() === 'fresh.pdf', 'bin kept an expired file or dropped a recent one');
+  });
   return results;
 }
 

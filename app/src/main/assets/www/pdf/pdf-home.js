@@ -208,7 +208,7 @@
 
   /* ---------- per-file actions ---------- */
   P.deleteFiles = async files => {
-    if (!await P.confirm(files.length === 1 ? 'Move "' + files[0].name + '" to the recycle bin?' : 'Move ' + files.length + ' files to the recycle bin?', 'Delete', true)) return false;
+    if (!await P.confirm((files.length === 1 ? 'Move "' + files[0].name + '" to the recycle bin?' : 'Move ' + files.length + ' files to the recycle bin?') + ' Files in the bin are deleted for good after ' + P.BIN_DAYS + ' days, or if you uninstall this app.', 'Delete', true)) return false;
     let fail = 0;
     for (const f of files) { try { await FS.trash(f); } catch (e) { fail++; } }
     renderList();
@@ -512,7 +512,7 @@
     const m = P.meta();
     const html = () => m.trash.length ? m.trash.map((t, i) => '<div class="pt-order"><span>' + esc(t.name) + '<br><small class="pt-note">' + P.fmtDate(t.ts) + ' · ' + P.fmtSize(t.size) + '</small></span><button class="pt-ib" data-res="' + i + '" aria-label="Restore">' + ic('restore') + '</button><button class="pt-ib" data-del="' + i + '" aria-label="Delete forever" style="color:var(--red)">' + ic('trash') + '</button></div>').join('')
       : '<div class="pt-empty" style="padding:26px 10px">The recycle bin is empty.</div>';
-    return P.dialog({ title: 'Recycle bin', cancelValue: null, html: '<div id="ptBin">' + html() + '</div>',
+    return P.dialog({ title: 'Recycle bin', cancelValue: null, html: '<p class="pt-note">Files here are deleted for good after ' + P.BIN_DAYS + ' days.</p><div id="ptBin">' + html() + '</div>',
       buttons: [{ label: 'Empty bin', collect: w => { if (!m.trash.length) return null; P.confirm('Delete all ' + m.trash.length + ' files in the bin for good?', 'Delete', true).then(async ok => { if (!ok) return; for (const t of m.trash.slice()) await FS.purge(t); w.querySelector('#ptBin').innerHTML = html(); }); return undefined; } }, { label: 'Close', value: null, primary: true }],
       onOpen: w => w.addEventListener('click', async e => {
         const r = e.target.closest('[data-res]'), d = e.target.closest('[data-del]'); if (!r && !d) return;

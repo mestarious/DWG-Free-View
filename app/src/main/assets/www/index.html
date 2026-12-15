@@ -872,7 +872,8 @@ function openPdfTools(invalidate = true) {
 async function openPickedPdf(bytes, name, request) {
   await openPdfTools(false);
   if (!pdfOpen() || request !== fileOpenRequest) return;
-  const file = await PDFT.FS.write(name, new Uint8Array(bytes));
+  const data = new Uint8Array(bytes);
+  const file = await PDFT.FS.findCopy(name, data) || await PDFT.FS.write(name, data);
   if (pdfOpen() && request === fileOpenRequest) await PDFT.openFile(file);
 }
 
