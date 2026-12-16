@@ -80,7 +80,11 @@ jobs:
       # files are published as GitHub Release assets below instead of using
       # upload-artifact, which otherwise reports errors on every successful build.
       - name: Read app version
-        run: echo "APP_VERSION=$(grep -m1 'versionName "' app/build.gradle | cut -d '"' -f2)" >> "$GITHUB_ENV"
+        run: |
+          apk=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' -print -quit)
+          version=$(apkanalyzer manifest version-name "$apk")
+          test -n "$version"
+          echo "APP_VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Create GitHub Release
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'

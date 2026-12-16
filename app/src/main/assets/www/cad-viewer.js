@@ -730,7 +730,7 @@
     }
     throw err || new Error('Could not load ' + rel);
   }
-  const eng = { wasmModule: null, lib: null, bytesSince: 0, workerUrl: null, job: null };
+  const eng = { wasmModule: null, lib: null, bytesSince: 0, workerUrls: {}, job: null };
   const IN_WORKER = typeof document === 'undefined';
   /* The engine is built to reserve a 1 GB heap up front, which most phones refuse
      ("could not allocate memory") before any file is read. Rewrite the wasm memory
@@ -792,23 +792,28 @@
     stage('model');
     return normaliseLibreDwg(db);
   }
-  /* Decode the DWG or DXF in a background worker so a big drawing never freezes the screen,
-     can be cancelled, and gets a clean heap that is released when the worker ends.
-     The worker is this same file plus the engine and DXF parser bundles, built as a Blob so it also
-     works from the app's file:// page. */
-  async function workerUrl() {
-    if (!eng.workerUrl) {
-      eng.workerUrl = Promise.all([fetchAsset('vendor/libredwg/libredwg.bundle.js'), fetchAsset('vendor/dxf-parser/dxf-parser.js'), fetchAsset('cad-viewer.js')])
-        .then(([a, x, b]) => URL.createObjectURL(new Blob(['var window=self;\n', a, '\n', x, '\n', b], { type: 'text/javascript' })))
-        .catch(err => { eng.workerUrl = null; throw err; });
+  /* Decode drawings in a background worker so the user can cancel large opens.
+     Build the worker from the viewer and only the parser needed for the format.
+     A Blob URL also works when the app is loaded from file://. */
+  function workerUrl(kind) {
+    if (!eng.workerUrls[kind]) {
+      const parser = kind === 'dwg'
+        ? 'vendor/libredwg/libredwg.bundle.js'
+        : 'vendor/dxf-parser/dxf-parser.js';
+      eng.workerUrls[kind] = Promise.all([fetchAsset(parser), fetchAsset('cad-viewer.js')])
+        .then(([bundle, viewer]) => URL.createObjectURL(new Blob(['var window=self;\n', bundle, '\n', viewer], { type: 'text/javascript' })))
+        .catch(() => {
+          delete eng.workerUrls[kind];
+          throw new Error('noworker');
+        });
     }
-    return eng.workerUrl;
+    return eng.workerUrls[kind];
   }
   async function parseInWorker(buf, onStage, kind) {
     const job = eng.job = { cancel: null, cancelled: false };
     if (kind === 'dwg') onStage('engine');
     try {
-      const [url, mod] = await Promise.all([workerUrl(), kind === 'dwg' ? wasmModule() : null]);
+      const [url, mod] = await Promise.all([workerUrl(kind), kind === 'dwg' ? wasmModule() : null]);
       if (job.cancelled) throw openCancelled();
       return await new Promise((res, rej) => {
         let w, settled = false;

@@ -2,3 +2,13 @@
 plugins {
     id 'com.android.application' version '9.0.1' apply false
 }
+
+def dwgVersionName = '1.0.2'
+
+project(':app') {
+    pluginManager.withPlugin('com.android.application') {
+        androidComponents.finalizeDsl { applicationDsl ->
+            applicationDsl.defaultConfig.versionName = dwgVersionName
+        }
+    }
+}

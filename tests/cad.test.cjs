@@ -87,7 +87,17 @@ function serve() {
 
   /* ---------------- DXF with known geometry ---------------- */
   console.log('DXF (fixtures/sample.dxf)');
-  let r = await openFixture('sample.dxf', 'dxf');
+  // Block the viewer source fetch used to construct the worker, leaving script loads intact.
+  const workerSource = route => route.request().resourceType() === 'fetch' ? route.abort() : route.continue();
+  await page.route('**/cad-viewer.js', workerSource);
+  let r;
+  try {
+    r = await openFixture('sample.dxf', 'dxf');
+    check('opens on the main thread when worker setup fails', !!r && r.count === 4);
+  } finally {
+    await page.unroute('**/cad-viewer.js', workerSource);
+  }
+  r = await openFixture('sample.dxf', 'dxf');
   check('opens', !!r && r.count === 4 && r.texts === 1, r && JSON.stringify(r));
   check('units read from $INSUNITS (mm)', r && r.unit === 'mm' && r.unitFromFile);
   await page.waitForTimeout(200);
