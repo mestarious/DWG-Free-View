@@ -1030,8 +1030,8 @@ setTimeout(() => { ensureCadViewer().catch(() => {}); }, 1200);
     clearTimeout(showTimer);
     const s=load();
     if(s.done || s.opens < s.nextAt) return;
-    // If blocked when the timer fires, skip: nextAt is unchanged, so it retries next open.
-    showTimer=setTimeout(()=>{ if(!blocked()) showSheet(); }, DELAY_MS);
+    // Never stack on the splash, a drawing or a PDF: wait until the user is back on the home screen.
+    showTimer=setTimeout(function tick(){ if(blocked()) showTimer=setTimeout(tick, 1000); else showSheet(); }, DELAY_MS);
   }
   function setStars(n){
     selected=n;

@@ -57,8 +57,16 @@ const state = page => page.evaluate(() => { try { return JSON.parse(localStorage
   await page.fill('#rgText', 'measuring felt off');
   await page.click('#rgSend');
   check('feedback does not mark reviewed', (await state(page)).done === false);
-  await go();
-  check('gate returns after feedback', await shown(page));
+  // Next open is blocked by a full-screen layer (reuse the splash): gate waits, then shows once it's gone.
+  await page.goto(pathToFileURL(INDEX).href);
+  await page.waitForTimeout(2100);
+  const splash = on => page.evaluate(v => document.getElementById('splashOverlay').classList.toggle('hidden', !v), on);
+  await splash(true);
+  await page.waitForTimeout(1500);
+  check('gate waits while a blocking screen is up', !(await shown(page)));
+  await splash(false);
+  await page.waitForTimeout(1200);
+  check('gate returns after feedback, once the screen is clear', await shown(page));
 
   // 5 stars → reviewed, never again.
   await page.click('.rg-star[data-v="5"]');

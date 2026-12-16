@@ -459,15 +459,17 @@ public class MainActivity extends Activity {
 
         setContentView(root);
 
-        // Edge-to-edge display (API 30+); API 35 enforces it for apps targeting 35.
-        // setDecorFitsSystemWindows(false) lets content draw behind system bars;
-        // the insets listener then re-applies padding so nothing is obscured.
+        // Full screen (API 30+): hide status + nav bars (swipe from an edge shows them briefly).
+        // Pad only for the camera cutout and the keyboard, so nothing is hidden behind them.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             getWindow().setDecorFitsSystemWindows(false);
+            hideSystemBars();
             root.setOnApplyWindowInsetsListener((v, insets) -> {
-                android.graphics.Insets bars = insets.getInsets(
-                        android.view.WindowInsets.Type.systemBars());
-                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                android.graphics.Insets cut = insets.getInsets(
+                        android.view.WindowInsets.Type.displayCutout());
+                android.graphics.Insets ime = insets.getInsets(
+                        android.view.WindowInsets.Type.ime());
+                v.setPadding(cut.left, cut.top, cut.right, Math.max(cut.bottom, ime.bottom));
                 return insets;
             });
         }
@@ -624,6 +626,21 @@ public class MainActivity extends Activity {
     @Override
     @SuppressWarnings("MissingSuperCall")
     public void onBackPressed() { handleBackPress(); }
+
+    // shortcut: API 24-29 keep visible system bars (legacy immersive breaks adjustResize for the keyboard).
+    private void hideSystemBars() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
+        android.view.WindowInsetsController c = getWindow().getInsetsController();
+        if (c == null) return;
+        c.hide(android.view.WindowInsets.Type.systemBars());
+        c.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+    }
+
+    // Bars come back after the file picker, email app or Play review card; hide them again.
+    @Override public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) hideSystemBars();
+    }
 
     @Override protected void onResume()  { super.onResume();  if (webView!=null) webView.onResume(); }
     @Override protected void onPause()   { if (webView!=null) webView.onPause(); super.onPause(); }
