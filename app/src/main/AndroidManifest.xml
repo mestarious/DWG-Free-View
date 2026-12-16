@@ -59,12 +59,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- "Open with" for AutoCAD drawings. Most file managers / chat apps hand DWG
-                 over as application/octet-stream, so that type is listed too; anything
-                 that turns out not to be a drawing gets a friendly message. -->
+            <!-- "Open with" for AutoCAD drawings by MIME type.
+                 BROWSABLE lets file managers, browsers, Gmail, WhatsApp etc. offer this app. -->
             <intent-filter android:label="@string/app_name">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
                 <data android:mimeType="application/acad" />
@@ -83,33 +83,15 @@
                 <data android:mimeType="drawing/dwg" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
-            <!-- Same, matched by file extension when the sender gives another / no type -->
+            <!-- Same, matched by file extension when the sender gives a generic type -->
             <intent-filter android:label="@string/app_name">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
                 <data android:host="*" />
                 <data android:mimeType="*/*" />
-                <data android:pathPattern=".*\\.dwg" />
-                <data android:pathPattern=".*\\..*\\.dwg" />
-                <data android:pathPattern=".*\\..*\\..*\\.dwg" />
-                <data android:pathPattern=".*\\.DWG" />
-                <data android:pathPattern=".*\\..*\\.DWG" />
-                <data android:pathPattern=".*\\..*\\..*\\.DWG" />
-                <data android:pathPattern=".*\\.dxf" />
-                <data android:pathPattern=".*\\..*\\.dxf" />
-                <data android:pathPattern=".*\\..*\\..*\\.dxf" />
-                <data android:pathPattern=".*\\.DXF" />
-                <data android:pathPattern=".*\\..*\\.DXF" />
-                <data android:pathPattern=".*\\..*\\..*\\.DXF" />
-            </intent-filter>
-            <intent-filter android:label="@string/app_name">
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" />
-                <data android:scheme="file" />
-                <data android:host="*" />
                 <data android:pathPattern=".*\\.dwg" />
                 <data android:pathPattern=".*\\..*\\.dwg" />
                 <data android:pathPattern=".*\\..*\\..*\\.dwg" />
@@ -128,6 +110,7 @@
             <intent-filter android:label="@string/app_name">
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
                 <data android:mimeType="application/pdf" />
