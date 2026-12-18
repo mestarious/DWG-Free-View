@@ -132,6 +132,7 @@ textarea.pt-input{resize:none;line-height:1.4}
 .pv-error{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(255,255,255,.94);color:#334155;font-size:14px;text-align:center;padding:16px}
 .pv-error button{padding:8px 18px;border:1px solid #3b82f6;border-radius:8px;color:#2563eb;background:#fff}
 .pv-page canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.pv-page canvas.pv-detail{inset:auto}
 .pv-page::after{content:'';position:absolute;inset:0;pointer-events:none;mix-blend-mode:multiply}
 .pv-stage.bg-paper .pv-page::after{background:#f8e8c8}
 .pv-stage.bg-eye .pv-page::after{background:#cfe6c4}

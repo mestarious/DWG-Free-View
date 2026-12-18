@@ -223,6 +223,20 @@ async function run(sources, report) {
     render.resolve(await original()); await settle();
     check(h.V.pages.some(p => p.canvas && p.canvas.parent === p.el), 'new document is stuck with blank pages');
   });
+  await test('zoom goes far past the old 6x limit', async () => {
+    const h = harness(sources); await h.open(1); h.show(); await settle();
+    h.V.setZoom(40); check(h.V.zoom === 40, 'zoom stopped at ' + h.V.zoom);
+    h.V.setZoom(1e6); check(h.V.zoom === 1000, 'zoom ceiling is ' + h.V.zoom);
+    h.V.setZoom(0.2); check(h.V.zoom === 1, 'zoom went below fit: ' + h.V.zoom);
+  });
+  await test('a page already at the size cap is not redrawn when zooming further in', async () => {
+    const h = harness(sources), original = h.P.ops.renderPage; let renders = 0;
+    h.P.ops.renderPage = (...a) => { renders++; return original(...a); };
+    await h.open(1); h.show(); await settle();
+    h.V.setZoom(20); h.show(); await settle(); const before = renders;
+    h.V.setZoom(200); h.show(); await settle();
+    check(renders === before, 'capped page was redrawn ' + (renders - before) + ' times');
+  });
   await test('closing search cancels in-flight results', async () => {
     const h = harness(sources), lines = deferred(); await h.open(1);
     h.V.lines = () => lines.promise; h.clickViewer('search');

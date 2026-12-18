@@ -100,7 +100,8 @@
     V.gen++;
     clearTimeout(tapTimer);
     if (io) { io.disconnect(); io = null; }
-    V.pages.forEach(p => { if (p.task) { try { p.task.cancel(); } catch (e) {} } });
+    clearTimeout(detailTimer);
+    V.pages.forEach(p => { if (p.task) { try { p.task.cancel(); } catch (e) {} } if (p.dtask) { try { p.dtask.cancel(); } catch (e) {} } });
     V.pages = []; pagesEl.innerHTML = '';
     $$('.pv-doc,.pv-reflow', stage).forEach(n => n.remove());
     if (V.doc) { try { V.doc.destroy(); } catch (e) {} V.doc = null; }
@@ -139,9 +140,11 @@
       p.slot.style.width = Math.max(W, cw) + 'px'; p.slot.style.height = (contain ? Math.max(Hs, ch) : ch) + 'px';
     }
     if (slot0) { if (m.dir === 'h') scroll.scrollLeft = slot0.offsetLeft + frac * slot0.offsetWidth; else scroll.scrollTop = slot0.offsetTop + frac * slot0.offsetHeight; }
+    V.pages.forEach(placeDetail);
     V.layoutHooks.forEach(f => f());
     drawHits();
     pump();
+    scheduleDetail();
   }
   V.layout = layout;
   V.current = () => {
@@ -157,7 +160,7 @@
     c.textContent = (V.current() + 1) + ' / ' + V.pages.length; c.classList.remove('fade');
     clearTimeout(chipT); chipT = setTimeout(() => c.classList.add('fade'), 1600);
   }
-  function onScroll() { showChip(); }
+  function onScroll() { showChip(); scheduleDetail(); }
 
   /* ---------- full view (hide the bars) ---------- */
   V.fullscreen = on => {
@@ -170,6 +173,11 @@
     if (V.pages.length) requestAnimationFrame(() => layout(true));
   };
 
+  const BASE_PX = 7e6, DPR = () => Math.min(g.devicePixelRatio || 1, 2.5);
+  /* A page canvas needs redrawing when the zoom moved more than 3 %, except when it is
+     already at the BASE_PX size cap and would still be capped: then the sharp detail
+     copy below covers the screen and a full-page redraw gains nothing. */
+  const stale = p => Math.abs(p.ck - p.k) > p.k * 0.03 && !(p.capped && p.w * p.h * (p.k * DPR()) ** 2 > BASE_PX);
   let pumping = false;
   async function pump() {
     if (pumping || !V.doc) return; pumping = true;
@@ -178,17 +186,19 @@
       for (;;) {
         if (gen !== V.gen) return;
         const cur = V.current(); let pick = -1, bestD = 1e9;
-        V.pages.forEach((p, i) => { if (p.vis && ((!p.canvas && !p.failed) || Math.abs(p.ck - p.k) > p.k * 0.03)) { const d = Math.abs(i - cur) + (p.canvas ? 0.5 : 0); if (d < bestD) { bestD = d; pick = i; } } });
+        V.pages.forEach((p, i) => { if (p.vis && ((!p.canvas && !p.failed) || stale(p))) { const d = Math.abs(i - cur) + (p.canvas ? 0.5 : 0); if (d < bestD) { bestD = d; pick = i; } } });
         if (pick < 0) break;
         const p = V.pages[pick]; let k = p.k;
         try {
-          const page = await V.page(pick), dpr = Math.min(g.devicePixelRatio || 1, 2.5);
+          const page = await V.page(pick), dpr = DPR();
           if (gen !== V.gen || !page) return;
           k = p.k;
-          const c = await O.renderPage(page, k * dpr, { maxPx: 7e6, onTask: t => { p.task = t; } });
+          const c = await O.renderPage(page, k * dpr, { maxPx: BASE_PX, onTask: t => { p.task = t; } });
           if (gen !== V.gen) return;
           if (p.canvas) p.canvas.remove();
           p.canvas = c; p.ck = k; p.failed = false; p.el.insertBefore(c, p.el.firstChild);
+          p.capped = c.width < Math.floor(p.w * k * dpr) - 2;
+          scheduleDetail(0);
           if (p.error) { p.error.remove(); p.error = null; }
         } catch (e) {
           if (gen !== V.gen) return;
@@ -207,6 +217,58 @@
       pumping = false;
       // A new document may have become visible while the old render was cancelling.
       if (gen !== V.gen && V.doc) pump();
+    }
+  }
+  /* ---------- deep zoom: a sharp copy of just the part of the page on screen ----------
+     The whole-page canvas is capped at BASE_PX pixels, so past a few times zoom it is
+     stretched and blurry. Once scrolling or zooming settles, the visible part of each
+     page is rendered again at full screen resolution into a canvas laid over it. */
+  let detailTimer = 0;
+  const blurry = p => p.vis && p.canvas && p.canvas.width < p.w * p.k * DPR() * 0.85;
+  function scheduleDetail(ms) {
+    clearTimeout(detailTimer); detailTimer = 0;
+    if (V.pages.some(p => p.detail || blurry(p))) detailTimer = setTimeout(renderDetail, ms == null ? 140 : ms);
+  }
+  function dropDetail(p) {
+    if (p.dtask) { try { p.dtask.cancel(); } catch (e) {} p.dtask = null; }
+    if (p.detail) { p.detail.width = p.detail.height = 1; p.detail.remove(); p.detail = null; }
+  }
+  function placeDetail(p) {
+    const d = p.detail, r = p.drect; if (!d) return;
+    const W = p.w * p.k, H = p.h * p.k;
+    d.style.left = r[0] * W + 'px'; d.style.top = r[1] * H + 'px';
+    d.style.width = (r[2] - r[0]) * W + 'px'; d.style.height = (r[3] - r[1]) * H + 'px';
+  }
+  async function renderDetail() {
+    if (!V.doc || V.kind !== 'pdf') return;
+    const gen = V.gen, tok = (V.detailTok = (V.detailTok || 0) + 1), dpr = DPR();
+    for (let i = 0; i < V.pages.length; i++) {
+      if (gen !== V.gen || tok !== V.detailTok) return;
+      const p = V.pages[i]; if (!p.el) continue;
+      const sr = stage.getBoundingClientRect(), er = p.el.getBoundingClientRect();
+      const x0 = Math.max(er.left, sr.left) - er.left, y0 = Math.max(er.top, sr.top) - er.top;
+      const x1 = Math.min(er.right, sr.right) - er.left, y1 = Math.min(er.bottom, sr.bottom) - er.top;
+      if (V.reflow || !blurry(p) || x1 - x0 < 2 || y1 - y0 < 2) { if (p.detail) dropDetail(p); continue; }
+      const L = Math.floor(x0 * dpr), T = Math.floor(y0 * dpr), R = Math.ceil(x1 * dpr), B = Math.ceil(y1 * dpr);
+      const W = p.w * p.k, H = p.h * p.k, rect = [L / dpr / W, T / dpr / H, R / dpr / W, B / dpr / H];
+      if (p.detail && p.dk === p.k && p.drect.every((v, j) => Math.abs(v - rect[j]) < 1e-9)) continue;
+      if (p.dtask) { try { p.dtask.cancel(); } catch (e) {} p.dtask = null; }
+      const k = p.k;
+      try {
+        const page = await V.page(i);
+        if (!page || gen !== V.gen || tok !== V.detailTok) return;
+        if (p.k !== k || p.w * k !== W || p.h * k !== H) { scheduleDetail(0); return; }   // page moved while loading
+        const c = document.createElement('canvas'); c.className = 'pv-detail'; c.width = R - L; c.height = B - T;
+        const ctx = c.getContext('2d', { alpha: false }); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
+        const task = page.render({ canvasContext: ctx, viewport: page.getViewport({ scale: k * dpr }), transform: [1, 0, 0, 1, -L, -T], background: '#ffffff' });
+        p.dtask = task;
+        await task.promise;
+        if (p.dtask === task) p.dtask = null;
+        if (gen !== V.gen || tok !== V.detailTok || p.k !== k) { c.width = c.height = 1; return; }
+        if (p.detail) { p.detail.width = p.detail.height = 1; p.detail.remove(); }
+        p.detail = c; p.dk = k; p.drect = rect; placeDetail(p);
+        p.el.insertBefore(c, p.canvas ? p.canvas.nextSibling : p.el.firstChild);
+      } catch (e) { if (gen !== V.gen || tok !== V.detailTok) return; }
     }
   }
   V.page = i => {
@@ -230,9 +292,18 @@
     return (cache[i] = task);
   };
 
-  /* ---------- zoom (pinch, double tap, ctrl+wheel) ---------- */
+  /* ---------- zoom (pinch, double tap, ctrl+wheel) ----------
+     No fixed cap: up to 1000x, the deepest zoom pdf.js still draws accurately (screen
+     coordinates stay within float precision), and lower only when the stacked pages
+     would grow past ~15 million CSS px, where the browser can no longer lay out or
+     scroll them. A one-page drawing on a phone reaches the full 1000x. */
+  const ZOOM_MAX = 1000, LAYOUT_MAX_PX = 15e6;
+  V.maxZoom = () => {
+    const ext = Math.max(scroll.scrollWidth || 0, scroll.scrollHeight || 0) / V.zoom;
+    return Math.max(6, Math.min(ZOOM_MAX, LAYOUT_MAX_PX / Math.max(1, ext)));
+  };
   V.setZoom = (z, cx, cy) => {
-    z = P.clamp(z, 1, 6); if (Math.abs(z - V.zoom) < 0.001) return;
+    z = P.clamp(z, 1, V.maxZoom()); if (Math.abs(z - V.zoom) < 0.001) return;
     const r = stage.getBoundingClientRect(); cx = cx == null ? r.width / 2 : cx - r.left; cy = cy == null ? r.height / 2 : cy - r.top;
     const k = z / V.zoom, sx = (scroll.scrollLeft + cx) * k - cx, sy = (scroll.scrollTop + cy) * k - cy;
     V.zoom = z; layout(false);
@@ -245,7 +316,7 @@
       if (e.touches.length === 2 && V.kind === 'pdf' && !V.reflow) {
         if (P.edit && P.edit.active) P.edit.cancelGesture();
         const t = two(e), r = stage.getBoundingClientRect();
-        pin = { d0: t.d, x0: t.x - r.left, y0: t.y - r.top, sl: scroll.scrollLeft, st: scroll.scrollTop, k: 1, dx: 0, dy: 0 };
+        pin = { d0: t.d, x0: t.x - r.left, y0: t.y - r.top, sl: scroll.scrollLeft, st: scroll.scrollTop, k: 1, dx: 0, dy: 0, max: V.maxZoom() };
         scroll.style.overflow = 'hidden'; scroll.scrollLeft = pin.sl; scroll.scrollTop = pin.st;
         e.preventDefault();
       }
@@ -254,7 +325,7 @@
       if (!pin || e.touches.length < 2) return;
       if (e.cancelable) e.preventDefault();
       const t = two(e), r = stage.getBoundingClientRect();
-      pin.k = P.clamp(t.d / pin.d0, 1 / V.zoom, 6 / V.zoom); pin.dx = t.x - r.left - pin.x0; pin.dy = t.y - r.top - pin.y0;
+      pin.k = P.clamp(t.d / pin.d0, 1 / V.zoom, pin.max / V.zoom); pin.dx = t.x - r.left - pin.x0; pin.dy = t.y - r.top - pin.y0;
       const cx = pin.sl + pin.x0, cy = pin.st + pin.y0;
       pagesEl.style.transform = 'translate(' + (cx * (1 - pin.k) + pin.dx) + 'px,' + (cy * (1 - pin.k) + pin.dy) + 'px) scale(' + pin.k + ')';
     }, { passive: false });
@@ -263,7 +334,7 @@
       const p = pin; pin = null;
       pagesEl.style.transform = ''; scroll.style.overflow = '';
       const sx = (p.sl + p.x0) * p.k - p.x0 - p.dx, sy = (p.st + p.y0) * p.k - p.y0 - p.dy;
-      V.zoom = P.clamp(V.zoom * p.k, 1, 6); layout(false);
+      V.zoom = P.clamp(V.zoom * p.k, 1, p.max); layout(false);
       scroll.scrollLeft = Math.max(0, sx); scroll.scrollTop = Math.max(0, sy);
       lastTap = 0;
     };

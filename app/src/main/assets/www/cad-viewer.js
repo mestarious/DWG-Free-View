@@ -1102,12 +1102,16 @@
       if (t.cl) { const r = f.clips[t.cl - 1].r; ctx.beginPath(); ctx.rect(sx(r[0]), sy(r[3]), (r[2] - r[0]) * vw.s, (r[3] - r[1]) * vw.s); ctx.clip(); }
       ctx.translate(px, py); ctx.rotate(-t.rot);
       ctx.fillStyle = (f.colours[t.k] < 0 || V.mono) ? fg : rgbCss(f.colours[t.k]);
-      ctx.font = Math.min(hp * 1.38, 4000).toFixed(1) + 'px sans-serif';
+      // Fonts past ~1000 px are unreliable, so very deep zoom draws a 1000 px font scaled
+      // up: text keeps growing with the lines instead of stopping at a fixed size.
+      const q = Math.max(1, hp * 1.38 / 1000), th = hp / q;
+      if (q > 1) ctx.scale(q, q);
+      ctx.font = (th * 1.38).toFixed(1) + 'px sans-serif';
       ctx.textBaseline = t.m ? 'top' : t.ay;
-      const lines = t.w ? (t.wl || (t.wl = wrapText(ctx, t.lines, t.w * hp))) : t.lines;
-      const n = lines.length, lh = hp * 1.667;
+      const lines = t.w ? (t.wl || (t.wl = wrapText(ctx, t.lines, t.w * th))) : t.lines;
+      const n = lines.length, lh = th * 1.667;
       let y0 = 0;
-      if (t.m) y0 = t.ay === 'top' ? 0 : t.ay === 'middle' ? -(n * lh - (lh - hp)) / 2 : -(n * lh - (lh - hp));
+      if (t.m) y0 = t.ay === 'top' ? 0 : t.ay === 'middle' ? -(n * lh - (lh - th)) / 2 : -(n * lh - (lh - th));
       for (let i = 0; i < n; i++) {
         const str = lines[i]; if (!str) continue;
         const w = t.ax ? ctx.measureText(str).width * t.ax : 0;
